@@ -75,6 +75,17 @@ crate, maintained in [its own repository](https://github.com/garlab/document-gra
 Plastext retains its own queue, cache and UI code; shared renderer and protocol
 tests belong in that library.
 
+LaTeX array preambles such as `r@{\;}c` use the `fix/array-intercolumn-material`
+branch of katex-rs. To build with this branch before its release, add the crate
+inside its checkout to the existing `[patch.crates-io]` table in Plastext's
+untracked `.cargo/config.toml`. Adjust the relative path to match your checkout.
+
+```toml
+katex-rs = { path = "../katex-rs-array/crates/katex" }
+```
+
+Run `cargo test -p plastext-math` to check the rendered spacing.
+
 Plastext pins an exact published `document-graphics` version (see the root
 `Cargo.toml`) with `sgf`, `chess`, `tikz` and `image-native`. The Mermaid backend and
 math dependencies also resolve from crates.io. Normal builds need no local

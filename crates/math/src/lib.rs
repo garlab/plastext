@@ -325,6 +325,25 @@ $\field$ {\renewcommand{\field}{\mathbb{C}} $\field$} $\field$
     }
 
     #[test]
+    fn array_preamble_replaces_the_gap_around_a_colon() {
+        let draw = |gap: &str| {
+            let tex = format!(
+                r"\begin{{array}}{{r{gap}c{gap}rr}}a_2&:&10&42\\[2pt]& &\downarrow &\\a_3&:&3&\end{{array}}"
+            );
+            render(&tex, true, 1, 36., [235, 235, 240, 255])
+                .unwrap()
+                .body
+        };
+        let tight = draw("@{}");
+        let spaced = draw(r"@{\;}");
+        let standard = draw("");
+        assert_eq!(spaced.height, standard.height);
+        // At 36 px/em, two 5-mu spaces add 20 pixels to the tight array.
+        assert!((19..=21).contains(&(spaced.width - tight.width)));
+        assert!(spaced.width < standard.width);
+    }
+
+    #[test]
     fn renders_and_reports_errors() {
         let rendered = render(r"\frac{a}{b}", true, 1, 20., [0, 0, 0, 255]).unwrap();
         let body = &rendered.body;
