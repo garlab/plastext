@@ -6545,6 +6545,7 @@ dependencies = [
  "toml_parser",
  "unicase",
  "unicode-segmentation",
+ "unicode-width",
  "url",
 ]
 

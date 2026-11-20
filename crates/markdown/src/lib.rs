@@ -12,7 +12,9 @@ mod metadata;
 mod parser;
 mod search;
 mod source;
+mod tables;
 pub use source::DocumentSource;
+pub use tables::TableColumn;
 pub mod selection;
 
 use std::{ops::Range, path::Path, sync::Arc};

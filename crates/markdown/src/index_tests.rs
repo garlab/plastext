@@ -165,6 +165,37 @@ fn late_definitions_duplicate_headings_and_rendered_find_across_pages() {
 }
 
 #[test]
+fn table_widths_include_late_rows_and_stay_local_to_each_table() {
+    let body = "| 1 | [café](https://example.com) |\n".repeat(PAGE_BYTES / 32);
+    let text = format!(
+        "| Rank | Note |\n| ---: | --- |\n{body}| 2 | **東京 office** |\n\n| A | B |\n| --- | --- |\n| | |\n"
+    );
+    let (index, blocks) = indexed(&text);
+    assert!(index.pages.len() > 1);
+    let second = blocks.len() - 2;
+    let first_table = [
+        TableColumn {
+            longest_word: 4,
+            longest_line: 4,
+        },
+        TableColumn {
+            longest_word: 6,
+            longest_line: 11,
+        },
+    ];
+    let initial = DocumentIndex::initial(&parse(&text), text.len());
+    for index in [&initial, &index] {
+        assert_eq!(index.table_columns(0), Some(first_table.as_slice()));
+        assert_eq!(
+            index.table_columns(second - 1),
+            Some(first_table.as_slice())
+        );
+        assert_eq!(index.table_columns(second).unwrap()[1].longest_line, 1);
+        assert_eq!(index.table_columns(blocks.len()), None);
+    }
+}
+
+#[test]
 fn large_tables_and_fences_keep_context_and_every_byte() {
     let row = "| café | **bold** &amp; |\r\n";
     let code = "let value = 42; // café\r\n";

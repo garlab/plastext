@@ -102,6 +102,7 @@ pub struct MarkdownView {
     text_style: TextStyle,
     settings: Arc<plastext_settings::Markdown>,
     prose_width: Option<gpui::Pixels>,
+    prose_ch: gpui::Pixels,
     zoom: f32,
     document: Arc<DocumentIndex>,
     pages: PageCache,
@@ -315,6 +316,7 @@ impl MarkdownView {
             text_style,
             settings,
             prose_width: None,
+            prose_ch: px(8.),
             zoom: 1.,
             document: Arc::default(),
             pages: PageCache::default(),
@@ -1421,44 +1423,58 @@ impl MarkdownView {
                 cells,
                 alignments,
                 ..
-            } => div()
-                .flex()
-                .w_full()
-                .border_b_1()
-                .border_r_1()
-                .border_color(theme.border)
-                .when(*header, |d| {
-                    d.border_t_1()
-                        .bg(theme.surface)
-                        .font_weight(FontWeight::BOLD)
-                })
-                .children(cells.iter().enumerate().map(|(cell, range)| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .px_3()
-                        .py(px(6. * self.zoom))
-                        .border_l_1()
-                        .border_color(theme.border)
-                        .map(|d| match alignments.get(cell) {
-                            Some(plastext_markdown::Alignment::Center) => d.text_center(),
-                            Some(plastext_markdown::Alignment::Right) => d.text_right(),
-                            _ => d,
-                        })
-                        .child(self.rich_text(
-                            &block,
-                            range.clone(),
-                            (ix, cell),
-                            false,
-                            theme,
-                            window,
-                            cx,
-                        ))
-                }))
-                .into_any_element(),
+            } => {
+                let columns = self.document.table_columns(ix).unwrap_or_default();
+                let padding = window.rem_size() * 0.75;
+                div()
+                    .flex()
+                    .w_full()
+                    .border_b_1()
+                    .border_r_1()
+                    .border_color(theme.border)
+                    .when(*header, |d| {
+                        d.border_t_1()
+                            .bg(theme.surface)
+                            .font_weight(FontWeight::BOLD)
+                    })
+                    .children(cells.iter().enumerate().map(|(cell, range)| {
+                        div()
+                            .debug_selector(move || format!("md-cell-{ix}-{cell}"))
+                            .flex_1()
+                            .when_some(columns.get(cell), |mut cell, column| {
+                                // Reserve room for short words, then share the remaining space
+                                // in proportion to each column's unwrapped text. Cap both
+                                // hints so a single long URL or paragraph cannot take over.
+                                let word = f32::from(column.longest_word.clamp(1, 16));
+                                cell.style().flex_grow =
+                                    Some(f32::from(column.longest_line.clamp(1, 96)));
+                                cell.flex_basis(self.prose_ch * word + padding * 2. + px(1.))
+                            })
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .px(padding)
+                            .py(px(6. * self.zoom))
+                            .border_l_1()
+                            .border_color(theme.border)
+                            .map(|d| match alignments.get(cell) {
+                                Some(plastext_markdown::Alignment::Center) => d.text_center(),
+                                Some(plastext_markdown::Alignment::Right) => d.text_right(),
+                                _ => d,
+                            })
+                            .child(self.rich_text(
+                                &block,
+                                range.clone(),
+                                (ix, cell),
+                                false,
+                                theme,
+                                window,
+                                cx,
+                            ))
+                    }))
+                    .into_any_element()
+            }
             BlockKind::Image {
                 destination,
                 title,
@@ -1676,21 +1692,19 @@ impl Render for MarkdownView {
             });
         }
         if self.prose_width.is_none() {
+            let family = if self.settings.prose_font == "system" {
+                ".SystemUIFont"
+            } else {
+                &self.settings.prose_font
+            };
+            let system = window.text_system();
+            let id = system.resolve_font(&font(family.to_owned()));
+            self.prose_ch = system
+                .advance(id, px(BODY_SIZE * self.zoom), '0')
+                .map_or(px(8. * self.zoom), |s| s.width);
             let width = match self.settings.max_width {
                 plastext_settings::ProseWidth::Pixels(width) => px(width * self.zoom),
-                plastext_settings::ProseWidth::Chars(count) => {
-                    let family = if self.settings.prose_font == "system" {
-                        ".SystemUIFont"
-                    } else {
-                        &self.settings.prose_font
-                    };
-                    let system = window.text_system();
-                    let id = system.resolve_font(&font(family.to_owned()));
-                    system
-                        .advance(id, px(BODY_SIZE * self.zoom), '0')
-                        .map_or(px(8. * self.zoom), |s| s.width)
-                        * count
-                }
+                plastext_settings::ProseWidth::Chars(count) => self.prose_ch * count,
             };
             self.prose_width = Some(width + px(48.));
         }

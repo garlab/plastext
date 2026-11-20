@@ -155,12 +155,17 @@ pub struct DocumentIndex {
     pub equation_starts: HashMap<usize, u32>,
     pub macros: crate::MacroHistory,
     pub(crate) latex: Option<Arc<crate::latex::LatexDocument>>,
+    tables: crate::tables::Tables,
     references: References,
     footnotes: HashSet<UniCase<String>>,
     html_context_bytes: usize,
 }
 
 impl DocumentIndex {
+    pub fn table_columns(&self, row: usize) -> Option<&[crate::TableColumn]> {
+        self.tables.columns(row)
+    }
+
     /// Translate reading-model offsets to the original editor snapshot.
     pub fn source_offset(&self, offset: usize) -> usize {
         self.latex
@@ -203,17 +208,8 @@ impl DocumentIndex {
     }
     /// Used only for the bounded first-screen preview while indexing runs.
     pub fn initial(document: &Document, bytes: usize) -> Self {
-        let mut macros = crate::MacroHistory::default();
-        for block in &document.blocks {
-            macros.collect(block);
-        }
-        let mut blocks = Vec::with_capacity(document.blocks.len());
-        for (i, block) in document.blocks.iter().enumerate() {
-            blocks.push(BlockEntry::new(block, 0, i, &blocks));
-        }
-        Self {
-            macros,
-            blocks,
+        let mut index = Self {
+            blocks: Vec::with_capacity(document.blocks.len()),
             headings: document.headings.clone(),
             warnings: document.warnings.clone(),
             pages: vec![Page {
@@ -224,7 +220,18 @@ impl DocumentIndex {
                 html: None,
             }],
             ..Self::default()
+        };
+        for (i, block) in document.blocks.iter().enumerate() {
+            index.push_markdown_block(block, 0, i);
         }
+        index
+    }
+
+    fn push_markdown_block(&mut self, block: &Block, page: usize, local: usize) {
+        self.tables.collect(self.blocks.len(), block);
+        self.macros.collect(block);
+        self.blocks
+            .push(BlockEntry::new(block, page, local, &self.blocks));
     }
 
     /// Two bounded passes: collect source pages/global definitions, then index
@@ -310,10 +317,7 @@ impl DocumentIndex {
                         equation = equation.saturating_add(count);
                     }
                 }
-                index.macros.collect(block);
-                index
-                    .blocks
-                    .push(BlockEntry::new(block, page_id, local, &index.blocks));
+                index.push_markdown_block(block, page_id, local);
             }
             index.headings.extend(document.headings);
             for warning in document.warnings {
@@ -362,6 +366,7 @@ impl DocumentIndex {
         self.blocks.capacity() * size_of::<BlockEntry>()
             + self.pages.capacity() * size_of::<Page>()
             + self.html_context_bytes
+            + self.tables.retained_bytes()
             + self.headings.capacity() * size_of::<Heading>()
             + self
                 .headings
