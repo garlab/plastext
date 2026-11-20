@@ -15,7 +15,13 @@ use std::{
 const MAX_INPUT: usize = 512 * 1024;
 const MAX_ERROR: usize = 1024;
 
-pub fn render(source: &str, cancel: &AtomicBool) -> io::Result<Raster> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DarkPalette {
+    pub ink: [u8; 3],
+    pub surface: [u8; 3],
+}
+
+pub fn render(source: &str, dark: Option<DarkPalette>, cancel: &AtomicBool) -> io::Result<Raster> {
     if !cfg!(target_os = "macos") {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -40,7 +46,16 @@ pub fn render(source: &str, cancel: &AtomicBool) -> io::Result<Raster> {
     thread::scope(|scope| {
         let (reply, receive) = mpsc::channel();
         scope.spawn(move || {
-            let written = input.write_all(source.as_bytes());
+            let header = match dark {
+                Some(DarkPalette {
+                    ink: [r, g, b],
+                    surface: [sr, sg, sb],
+                }) => [1, r, g, b, sr, sg, sb],
+                None => [0; 7],
+            };
+            let written = input
+                .write_all(&header)
+                .and_then(|()| input.write_all(source.as_bytes()));
             drop(input);
             let result = written.and_then(|()| read_raster(output));
             let _ = reply.send(result);
@@ -108,7 +123,7 @@ fn read_raster(mut output: impl Read) -> io::Result<Raster> {
     })
 }
 
-/// One request per process. The only input is UTF-8 on stdin, terminated by EOF.
+/// One request per process. The appearance header precedes the UTF-8 figure on stdin.
 #[cfg(target_os = "macos")]
 pub fn worker_main() -> io::Result<()> {
     crate::worker_limits::restrict_worker(c"(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read-data)(deny process-exec)(deny process-fork)")
@@ -118,12 +133,28 @@ pub fn worker_main() -> io::Result<()> {
         libc::alarm(8);
     }
 
+    let mut input = io::stdin().lock();
+    let mut header = [0; 7];
+    input.read_exact(&mut header)?;
+    let dark = match header {
+        [0, ..] => None,
+        [1, r, g, b, sr, sg, sb] => Some(DarkPalette {
+            ink: [r, g, b],
+            surface: [sr, sg, sb],
+        }),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unknown TikZ appearance",
+            ));
+        }
+    };
     let mut source = String::new();
-    io::stdin()
+    input
         .take(MAX_INPUT as u64 + 1)
         .read_to_string(&mut source)?;
     let mut output = io::stdout().lock();
-    match rasterize(&source) {
+    match rasterize(&source, dark) {
         Ok(image) => {
             for n in [
                 image.width,
@@ -145,7 +176,7 @@ pub fn worker_main() -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn rasterize(source: &str) -> Result<Raster, String> {
+fn rasterize(source: &str, dark: Option<DarkPalette>) -> Result<Raster, String> {
     use resvg::{tiny_skia, usvg};
     if source.len() > MAX_INPUT {
         return Err("TikZ input exceeds the preview limit".into());
@@ -173,8 +204,9 @@ fn rasterize(source: &str) -> Result<Raster, String> {
     let width = ((f64::from(w) * scale) as u32).max(1);
     let height = ((f64::from(h) * scale) as u32).max(1);
     let mut pixels = tiny_skia::Pixmap::new(width, height).ok_or("Invalid TikZ preview size")?;
-    // TikZ colors are specified for paper, including black and gray math labels.
-    pixels.fill(tiny_skia::Color::WHITE);
+    if dark.is_none() {
+        pixels.fill(tiny_skia::Color::WHITE);
+    }
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(
@@ -183,11 +215,44 @@ fn rasterize(source: &str) -> Result<Raster, String> {
         ),
         &mut pixels.as_mut(),
     );
+    let rgba = if let Some(palette) = dark {
+        pixels
+            .pixels()
+            .iter()
+            .flat_map(|pixel| {
+                if pixel.alpha() == 0 {
+                    return [0; 4];
+                }
+                let color = pixel.demultiply();
+                let [r, g, b] = palette.color([color.red(), color.green(), color.blue()]);
+                [r, g, b, color.alpha()]
+            })
+            .collect()
+    } else {
+        pixels.take()
+    };
     Ok(Raster {
         width,
         height,
         original_width: w,
         original_height: h,
-        rgba: pixels.take(),
+        rgba,
     })
+}
+
+#[cfg(target_os = "macos")]
+impl DarkPalette {
+    fn color(self, rgb: [u8; 3]) -> [u8; 3] {
+        // Every RGB color contains some black, some white, and a saturated hue.
+        // Substitute the theme colors for its black and white components. This
+        // maps gray labels between ink and surface and keeps distinct hues.
+        let [r, g, b] = rgb;
+        let white = r.min(g).min(b);
+        let black = 255 - r.max(g).max(b);
+        std::array::from_fn(|i| {
+            let neutral = u16::from(black) * u16::from(self.ink[i])
+                + u16::from(white) * u16::from(self.surface[i]);
+            rgb[i] - white + ((neutral + 127) / 255) as u8
+        })
+    }
 }

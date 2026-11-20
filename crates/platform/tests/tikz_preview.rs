@@ -12,7 +12,7 @@ fn main() {
     let cancel = AtomicBool::new(false);
     if !cfg!(target_os = "macos") {
         assert_eq!(
-            tikz::render("", &cancel).unwrap_err().kind(),
+            tikz::render("", None, &cancel).unwrap_err().kind(),
             std::io::ErrorKind::Unsupported
         );
         return;
@@ -29,7 +29,7 @@ fn main() {
             \node {{$8$}} {children};
             \end{{tikzpicture}}"
         );
-        let image = tikz::render(&source, &cancel).unwrap();
+        let image = tikz::render(&source, None, &cancel).unwrap();
         assert!(image.original_width > 60 && image.original_height > 40);
         let top = ink_center(&image, 0..image.height / 4);
         let bottom = ink_center(&image, 3 * image.height / 4..image.height);
@@ -39,12 +39,48 @@ fn main() {
             assert!(top > 0.7 && bottom < 0.3, "{top}, {bottom}");
         }
     }
-    assert!(tikz::render("no picture", &cancel).is_err());
+    check_appearance(&cancel);
+    assert!(tikz::render("no picture", None, &cancel).is_err());
     assert_eq!(
-        tikz::render("cancelled", &AtomicBool::new(true))
+        tikz::render("cancelled", None, &AtomicBool::new(true))
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::Interrupted
+    );
+}
+
+fn check_appearance(cancel: &AtomicBool) {
+    let source = r"\begin{tikzpicture}
+        \node at (0,0) {$8$};
+        \fill[black!50] (1,0) rectangle (2,1);
+        \fill[red] (3,0) rectangle (4,1);
+        \fill[white] (5,0) rectangle (6,1);
+        \end{tikzpicture}";
+    let palette = tikz::DarkPalette {
+        ink: [234, 230, 222],
+        surface: [30, 36, 42],
+    };
+    let light = tikz::render(source, None, cancel).unwrap();
+    let dark = tikz::render(source, Some(palette), cancel).unwrap();
+    assert_eq!((light.width, light.height), (dark.width, dark.height));
+    assert!(light.rgba.chunks_exact(4).all(|p| p[3] == 255));
+    let pixels = || dark.rgba.chunks_exact(4);
+    assert!(pixels().any(|p| p[3] == 0), "unpainted canvas");
+    assert!(
+        pixels().any(|p| p[..3] == palette.ink && (1..255).contains(&p[3])),
+        "antialiased label"
+    );
+    assert!(
+        pixels().any(|p| p == [255, 0, 0, 255]),
+        "saturated red fill"
+    );
+    assert!(
+        pixels().any(|p| p[..3] == palette.surface && p[3] == 255),
+        "explicit white fill"
+    );
+    assert!(
+        pixels().any(|p| p[3] == 255 && p[..3].iter().all(|c| c.abs_diff(132) <= 2)),
+        "mid-gray fill"
     );
 }
 

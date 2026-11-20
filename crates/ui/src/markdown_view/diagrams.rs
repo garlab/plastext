@@ -1,9 +1,10 @@
 //! Viewport-driven diagrams with one budget across windows and tabs.
 use super::*;
 use gpui::{AnyWindowHandle, BorrowAppContext, EntityId, Global, RenderImage, img};
+use plastext_platform::tikz::DarkPalette;
 
 const BUDGET: usize = 32 * 1024 * 1024;
-type Key = (EntityId, usize, bool);
+type Key = (EntityId, usize, Option<DarkPalette>);
 #[derive(Clone)]
 struct Diagram {
     image: Arc<RenderImage>,
@@ -214,9 +215,10 @@ impl Kind {
         self,
         block: &Block,
         document: &DocumentIndex,
-        light: bool,
+        dark: Option<DarkPalette>,
         cancel: &Arc<AtomicBool>,
     ) -> Result<(document_graphics::Raster, Option<String>), String> {
+        let light = dark.is_none();
         match (self, &block.kind) {
             (Self::Mermaid, _) => plastext_platform::mermaid::render(&block.text, light, cancel)
                 .map_err(|e| e.to_string())?
@@ -228,7 +230,7 @@ impl Kind {
                     .map_err(|e| e.to_string())
             }
             (Self::Tikz, _) => {
-                plastext_platform::tikz::render(&document.tikz_source(block)?, cancel)
+                plastext_platform::tikz::render(&document.tikz_source(block)?, dark, cancel)
                     .map(|pixels| (pixels, None))
                     .map_err(|e| e.to_string())
             }
@@ -301,10 +303,21 @@ impl MarkdownView {
         }
         let found = self.find_matches_text(&block.text);
         let source = self.diagrams.source.contains(&ix) || found;
-        let light =
-            theme.background.r * 0.2126 + theme.background.g * 0.7152 + theme.background.b * 0.0722
-                > 0.5;
-        let key = (cx.entity_id(), ix, light);
+        let background = if kind == Some(Kind::Tikz) {
+            theme.surface
+        } else {
+            theme.background
+        };
+        let luminance = background.r * 0.2126 + background.g * 0.7152 + background.b * 0.0722;
+        let dark = (luminance <= 0.5).then(|| {
+            let rgb =
+                |color: gpui::Rgba| [color.r, color.g, color.b].map(|c| (c * 255.).round() as u8);
+            DarkPalette {
+                ink: rgb(theme.text),
+                surface: rgb(theme.surface),
+            }
+        });
+        let key = (cx.entity_id(), ix, dark);
         let result = if let Some(kind) = kind.filter(|_| !source) {
             if self.parsing {
                 None
@@ -325,7 +338,7 @@ impl MarkdownView {
                     let task = cx.background_executor().spawn({
                         let cancel = cancel.clone();
                         async move {
-                            kind.render(&block, &document, light, &cancel)
+                            kind.render(&block, &document, dark, &cancel)
                                 .map_err(|e| format!("{e} · showing source"))
                                 .map(|(preview, caption)| {
                                     let bytes = preview.rgba.len() * 2;
