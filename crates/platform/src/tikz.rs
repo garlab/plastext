@@ -193,11 +193,16 @@ fn rasterize(source: &str, dark: Option<DarkPalette>) -> Result<Raster, String> 
         ..Default::default()
     };
     let tree = usvg::Tree::from_str(&figure.svg, &options).map_err(|e| e.to_string())?;
-    let logical = tree.size().to_int_size();
-    let (w, h) = (logical.width(), logical.height());
-    if w > MAX_EDGE || h > MAX_EDGE {
+    let native = tree.size().to_int_size();
+    let longest = native.width().max(native.height());
+    if longest > MAX_EDGE {
         return Err("TikZ picture exceeds the preview dimensions".into());
     }
+    // Enlarge print-sized labels alongside reflowed body text. The view fits
+    // these logical dimensions to the pane, independently of raster density.
+    let reading_scale = 1.5_f64.min(f64::from(MAX_EDGE) / f64::from(longest));
+    let w = (f64::from(native.width()) * reading_scale).round() as u32;
+    let h = (f64::from(native.height()) * reading_scale).round() as u32;
     let scale = 2_f64
         .min((MAX_PIXELS as f64 / (f64::from(w) * f64::from(h))).sqrt())
         .min(f64::from(MAX_EDGE) / f64::from(w.max(h)));

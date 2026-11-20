@@ -402,6 +402,7 @@ impl MarkdownView {
                     .items_center()
                     .child(
                         div()
+                            .debug_selector(|| "md-diagram-image".into())
                             .w_full()
                             .max_w(px(width as f32 * self.zoom))
                             .map(|mut d| {
@@ -593,6 +594,15 @@ mod tests {
                 })
                 .unwrap();
         }
+        // All rendered diagrams share the same fit-to-pane image element.
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        let wide = visual.debug_bounds("md-diagram-image").unwrap();
+        visual.simulate_resize(gpui::size(px(240.), px(600.)));
+        cx.run_until_parked();
+        let narrow = visual.debug_bounds("md-diagram-image").unwrap();
+        assert!(narrow.size.width < wide.size.width && narrow.right() <= px(240.));
+        let aspect = wide.size.width / wide.size.height;
+        assert!((narrow.size.width - narrow.size.height * aspect).abs() <= px(1.));
         window
             .update(cx, |view, _, cx| {
                 assert!(!view.diagrams.source.contains(&0));

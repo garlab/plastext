@@ -40,6 +40,13 @@ fn main() {
         }
     }
     check_appearance(&cancel);
+    // A one-inch-wide figure is 96 logical pixels at its natural size.
+    let inch = r"\documentclass[border=0pt]{standalone}\begin{document}
+        \begin{tikzpicture}\fill (0,0) rectangle (1in,0.5in);\end{tikzpicture}
+        \end{document}";
+    let image = tikz::render(inch, None, &cancel).unwrap();
+    assert_eq!((image.original_width, image.original_height), (144, 72));
+    assert_eq!((image.width, image.height), (288, 144));
     assert!(tikz::render("no picture", None, &cancel).is_err());
     assert_eq!(
         tikz::render("cancelled", None, &AtomicBool::new(true))
@@ -63,15 +70,15 @@ fn check_appearance(cancel: &AtomicBool) {
     let light = tikz::render(source, None, cancel).unwrap();
     let dark = tikz::render(source, Some(palette), cancel).unwrap();
     assert_eq!((light.width, light.height), (dark.width, dark.height));
-    assert!(light.rgba.chunks_exact(4).all(|p| p[3] == 255));
-    let pixels = || dark.rgba.chunks_exact(4);
+    assert!(light.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    let pixels = || dark.rgba.as_chunks::<4>().0.iter();
     assert!(pixels().any(|p| p[3] == 0), "unpainted canvas");
     assert!(
         pixels().any(|p| p[..3] == palette.ink && (1..255).contains(&p[3])),
         "antialiased label"
     );
     assert!(
-        pixels().any(|p| p == [255, 0, 0, 255]),
+        pixels().any(|p| *p == [255, 0, 0, 255]),
         "saturated red fill"
     );
     assert!(
