@@ -45,7 +45,11 @@ impl Global for StartupProfile {}
 fn main() -> ExitCode {
     // The renderer never initializes GPUI, AppKit, settings or single-instance IPC.
     #[cfg(target_os = "macos")]
-    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--tikz-worker")) {
+    if env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(
+            plastext_platform::tikz::WORKER_ARGUMENT,
+        ))
+    {
         return match plastext_platform::tikz::worker_main() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

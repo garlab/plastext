@@ -69,14 +69,14 @@ binary path to check a release build instead.
 
 ## Shared rendering libraries
 
-Math uses the published `katex-native` crate. Mermaid/SVG/SGF/chess rendering, image decoding and worker
+Math uses the published `katex-native` crate. TikZ/Mermaid/SVG/SGF/chess rendering, image decoding and worker
 supervision use the [document-graphics](https://crates.io/crates/document-graphics)
 crate, maintained in [its own repository](https://github.com/garlab/document-graphics).
 Plastext retains its own queue, cache and UI code; shared renderer and protocol
 tests belong in that library.
 
 Plastext pins an exact published `document-graphics` version (see the root
-`Cargo.toml`) with `sgf`, `chess` and `image-native`. The Mermaid backend and
+`Cargo.toml`) with `sgf`, `chess`, `tikz` and `image-native`. The Mermaid backend and
 math dependencies also resolve from crates.io. Normal builds need no local
 dependency overrides.
 

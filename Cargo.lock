@@ -2016,9 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "document-graphics"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "548963839d9833acae7d59968a9cd82d72334eed0075dee92078870a3b5381e0"
+version = "0.1.10"
 dependencies = [
  "core-foundation 0.10.0",
  "core-graphics 0.24.0",
@@ -2033,6 +2031,7 @@ dependencies = [
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
+ "tikra",
 ]
 
 [[package]]
@@ -5109,9 +5108,7 @@ dependencies = [
 
 [[package]]
 name = "latex-reader"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bd8e8f0e33b49572184863da8269462fc9f9c6b458ae5ca1c28062a0a7bc9af"
+version = "0.3.0"
 
 [[package]]
 name = "latex-rust"
@@ -6588,12 +6585,10 @@ dependencies = [
  "objc2-foundation",
  "plastext-assets",
  "plastext-markdown",
- "resvg",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "tikra",
  "toml 1.1.8+spec-1.1.0",
 ]
 

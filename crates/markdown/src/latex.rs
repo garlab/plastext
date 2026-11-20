@@ -229,19 +229,14 @@ fn cancel_error() -> io::Error {
 impl DocumentIndex {
     /// Replay the bindings in scope at the figure, including definitions inside its float.
     pub fn tikz_source(&self, picture: &Block) -> Result<String, &'static str> {
-        let mut source = String::new();
-        if let Some(latex) = &self.latex {
-            let context = latex.index.macro_context(picture.source.start);
-            if context.is_incomplete() {
-                return Err("Incomplete LaTeX macro context");
-            }
-            for definition in context.bindings().filter_map(|b| b.katex_definition()) {
-                source.push_str(&definition);
-                source.push('\n');
-            }
-        }
-        source.push_str(&picture.text);
-        Ok(source)
+        let Some(latex) = &self.latex else {
+            return Ok(picture.text.clone());
+        };
+        latex
+            .index
+            .macro_context(picture.source.start)
+            .source_with_definitions(&picture.text, MAX_SOURCE_BYTES)
+            .ok_or("Incomplete or oversized LaTeX macro context")
     }
 }
 
@@ -585,19 +580,23 @@ impl Adapter {
                 }
             }
             Event::Text(text) => self.append(&text, range, self.state.style.clone()),
-            Event::Raw(text)
-                if self
-                    .state
-                    .stack
-                    .last()
-                    .is_some_and(|s| s.0 == TagKind::Unsupported)
-                    && text.len() <= crate::BLOCK_TEXT_LIMIT
-                    && text.starts_with(r"\begin{tikzpicture}")
-                    && text.ends_with(r"\end{tikzpicture}")
-                    && text.lines().count() <= crate::DIAGRAM_LINE_LIMIT =>
-            {
-                self.begin(BlockKind::Tikz, range.clone());
-                self.append(&text, range, self.state.style.clone());
+            Event::TikzPicture(text) => {
+                let fits = text.len() <= crate::BLOCK_TEXT_LIMIT
+                    && text.lines().count() <= crate::DIAGRAM_LINE_LIMIT;
+                let kind = if fits {
+                    BlockKind::Tikz
+                } else {
+                    BlockKind::Paragraph
+                };
+                self.begin(kind, range.start..range.start);
+                self.append(
+                    &text,
+                    range,
+                    InlineStyle {
+                        code: !fits || self.state.style.code,
+                        ..self.state.style.clone()
+                    },
+                );
                 self.flush();
             }
             Event::Raw(text) => self.append(
