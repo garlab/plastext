@@ -3,7 +3,7 @@
 use super::*;
 use crate::scroll_sync::{Position, RenderedAnchor};
 use gpui::{
-    Bounds, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Bounds, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Size,
     canvas, fill, point, size,
 };
 use plastext_editor::ScrollAnchor;
@@ -20,6 +20,7 @@ pub(super) struct State {
 #[derive(Clone, Copy)]
 struct Layout {
     track: Bounds<Pixels>,
+    viewport: Size<Pixels>,
     thumb: Bounds<Pixels>,
     max_top: f64,
 }
@@ -29,11 +30,11 @@ pub(super) struct Drag {
     layout: Layout,
     grab: Pixels,
     fraction: f32,
-    revision: usize,
 }
 
 impl Layout {
-    fn for_list(list: &ListState, track: Bounds<Pixels>) -> Option<Self> {
+    fn for_list(list: &ListState, track: Bounds<Pixels>, previous: Option<Self>) -> Option<Self> {
+        let viewport = list.viewport_bounds();
         let count = list.item_count();
         if count == 0 || track.size.height <= px(0.) {
             return None;
@@ -42,7 +43,7 @@ impl Layout {
         let first = list.bounds_for_item(top.item_ix)?;
         let start = top.item_ix as f64
             + (top.offset_in_item / first.size.height.max(px(1.))).clamp(0., 1.) as f64;
-        let bottom = list.viewport_bounds().bottom();
+        let bottom = viewport.bottom();
         let mut end = start;
         // Only inspect rows already laid out in this viewport, never parse or
         // measure offscreen content. Fractions also cover a single very tall row.
@@ -61,12 +62,22 @@ impl Layout {
         if max_top <= f64::EPSILON {
             return None;
         }
-        let height = (track.size.height * (visible / count as f64) as f32)
-            .max(px(MIN_THUMB))
-            .min(track.size.height);
+        // Estimate the extent once per layout. Tall paragraphs and short
+        // equations change the number of rows on screen as the reader scrolls.
+        // The current visible range still determines position and both endpoints.
+        let height = match previous {
+            _ if count == 1 => {
+                track.size.height * (viewport.size.height / first.size.height.max(px(1.)))
+            }
+            Some(old) if old.viewport == viewport.size => old.thumb.size.height,
+            _ => track.size.height * (visible / count as f64) as f32,
+        }
+        .max(px(MIN_THUMB))
+        .min(track.size.height);
         let fraction = (start / max_top).clamp(0., 1.) as f32;
         Some(Self {
             track,
+            viewport: viewport.size,
             thumb: Bounds::new(
                 point(
                     track.left() + px(3.),
@@ -168,7 +179,6 @@ impl MarkdownView {
                         } else {
                             0.
                         },
-                        revision: Arc::as_ptr(&this.document) as usize,
                     });
                     if !on_thumb {
                         this.drag_scrollbar(event.position.y, cx);
@@ -184,11 +194,12 @@ impl MarkdownView {
                             .update(cx, |this, _| {
                                 if this.scrollbar.drag.is_some_and(|drag| {
                                     drag.layout.track != bounds
-                                        || drag.revision != Arc::as_ptr(&this.document) as usize
+                                        || drag.layout.viewport != this.list.viewport_bounds().size
                                 }) {
                                     this.scrollbar.drag = None;
                                 }
-                                this.scrollbar.layout = Layout::for_list(&this.list, bounds);
+                                this.scrollbar.layout =
+                                    Layout::for_list(&this.list, bounds, this.scrollbar.layout);
                             })
                             .ok();
                     },
@@ -437,6 +448,52 @@ mod tests {
                 .update(cx, |_, window, _| window.remove_window())
                 .unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn thumb_height_is_stable_across_short_and_tall_blocks(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.tex");
+        let short = "A short paragraph.\n\n".repeat(20);
+        let tall = format!("A long paragraph. {}\n\n", "Words that wrap. ".repeat(150));
+        let text = format!("{short}{}{short}", tall.repeat(8));
+        std::fs::write(&path, &text).unwrap();
+        let window = open(cx, path, DocumentFormat::Latex);
+        let start = layout(cx, window);
+        assert!(start.thumb.size.height > px(MIN_THUMB));
+
+        let mut previous_top = start.thumb.top();
+        for _ in 0..8 {
+            VisualTestContext::from_window(window.into(), cx).simulate_event(ScrollWheelEvent {
+                position: start.track.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-180.))),
+                ..Default::default()
+            });
+            settle(cx);
+            let bar = layout(cx, window);
+            assert_eq!(bar.thumb.size.height, start.thumb.size.height);
+            assert!(bar.thumb.top() > previous_top);
+            previous_top = bar.thumb.top();
+        }
+        window
+            .update(cx, |view, _, cx| {
+                view.scroll_to_offset(text.len() as u64, cx)
+            })
+            .unwrap();
+        settle(cx);
+        let end = layout(cx, window);
+        assert_eq!(end.thumb.size.height, start.thumb.size.height);
+        assert!((end.thumb.bottom() - end.track.bottom()).abs() < px(1.));
+
+        VisualTestContext::from_window(window.into(), cx).simulate_resize(size(px(640.), px(720.)));
+        settle(cx);
+        let resized = layout(cx, window);
+        assert!(resized.thumb.size.height > end.thumb.size.height);
+        window
+            .update(cx, |view, _, cx| view.set_zoom(2., px(28.), cx))
+            .unwrap();
+        settle(cx);
+        assert!(layout(cx, window).thumb.size.height < resized.thumb.size.height);
     }
 
     #[gpui::test]

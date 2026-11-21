@@ -353,13 +353,18 @@ impl MarkdownView {
         }
     }
 
+    fn reset_list(&mut self) {
+        self.scrollbar = scrollbar::State::default();
+        self.list.reset(self.visible.len());
+    }
+
     fn receive(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Initial(document, bytes) => {
                 self.document = Arc::new(DocumentIndex::initial(&document, bytes));
                 self.pages.insert(0, document.blocks);
                 self.visible.reset(&self.document.blocks, &self.expanded);
-                self.list.reset(self.visible.len());
+                self.reset_list();
                 self.update_symbols();
             }
             Update::Finished(document, symbols, first) => {
@@ -379,7 +384,7 @@ impl MarkdownView {
                 self.formulas.clear_rows();
                 self.code_highlights.clear();
                 self.visible.reset(&self.document.blocks, &self.expanded);
-                self.list.reset(self.visible.len());
+                self.reset_list();
                 self.parsing = false;
                 self.preview_complete = true;
                 let old_symbols = std::mem::replace(&mut self.symbols, symbols);
@@ -545,10 +550,9 @@ impl MarkdownView {
         let mut anchor = self.list.logical_scroll_top();
         anchor.offset_in_item *= factor / self.zoom;
         self.zoom = factor;
-        self.scrollbar.drag = None;
         self.prose_width = None;
         self.formulas.zoom_changed();
-        self.list.reset(self.visible.len());
+        self.reset_list();
         self.list.scroll_to(anchor);
         cx.notify();
     }
@@ -666,7 +670,7 @@ impl MarkdownView {
         }
         if changed {
             self.visible.reset(&self.document.blocks, &self.expanded);
-            self.list.reset(self.visible.len());
+            self.reset_list();
         }
     }
 
@@ -677,7 +681,7 @@ impl MarkdownView {
             self.expanded.insert(section);
         }
         self.visible.reset(&self.document.blocks, &self.expanded);
-        self.list.reset(self.visible.len());
+        self.reset_list();
         self.list.scroll_to(ListOffset {
             item_ix: self.visible.row(anchor),
             offset_in_item: if self.visible.block(self.visible.row(anchor)) == Some(anchor) {

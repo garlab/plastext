@@ -4,9 +4,9 @@ Markdown opens in Preview. Use **⇧⌘V** or **Source** to switch views at the
 corresponding document position. Each split pane has its own view and selection.
 
 The right-edge scrollbar appears when the document extends beyond the viewport.
-Drag its thumb or click the track to jump; it follows mouse-wheel and keyboard
-scrolling too. Its extent is estimated from document blocks and visible rows,
-so opening a long document does not require laying out every paragraph.
+Drag its thumb or click the track to jump. Wheel and keyboard scrolling move the
+thumb without changing its height, even between short and tall blocks. Resizing
+the pane, zooming, or expanding a section updates the estimate.
 
 Fenced [Mermaid diagrams](mermaid.md) and [SGF Go positions](sgf.md#boards-in-markdown)
 render on demand, with per-fence Source/Preview and Copy controls. SGF supports
