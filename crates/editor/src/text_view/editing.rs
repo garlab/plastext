@@ -812,7 +812,7 @@ impl TextView {
                         } else {
                             goal
                         };
-                        let target = target + offset_at(content, tab_size, column) as u64;
+                        let target = target + offset_at(content, tab_size, column as f32) as u64;
                         targets.push(BufferSelection::new(
                             if extend {
                                 selection.anchor.offset
@@ -1052,7 +1052,14 @@ impl TextView {
         };
         Ok(ScrollPosition { top, offset })
     }
-    pub(super) fn reveal_caret_x(&mut self, width: Pixels) {
+    pub(super) fn reveal_caret_x(
+        &mut self,
+        width: Pixels,
+        columns: usize,
+        whitespace: bool,
+        shaper: &Shaper,
+        theme: &Theme,
+    ) {
         if self.word_wrap {
             self.scroll_x = px(0.);
             if let Some(editing) = &mut self.editing {
@@ -1076,12 +1083,29 @@ impl TextView {
         let Ok(bytes) = self.source.bytes(start..selection.head) else {
             return;
         };
-        let x = self.char_width * column_at(&bytes, self.style.tab_size, bytes.len()) as f32;
-        if x < self.scroll_x {
-            self.scroll_x = x;
-        }
-        if x + self.char_width > self.scroll_x + width {
-            self.scroll_x = (x + self.char_width - width).max(px(0.));
+        let column = column_at(&bytes, self.style.tab_size, bytes.len());
+        let nominal_x = self.char_width * column as f32;
+        if nominal_x <= self.scroll_x {
+            self.scroll_x = nominal_x;
+        } else {
+            // Measure at most a viewport before the caret, including after a
+            // jump to the end of a very long line.
+            let current = (self.scroll_x / self.char_width) as usize;
+            let first = current.max(column.saturating_sub(columns - 1));
+            let visible = crate::row_text::visible_text_with_whitespace(
+                &bytes,
+                self.style.tab_size,
+                first..column,
+                &[],
+                whitespace,
+            );
+            let line = shape_visible(visible, theme, shaper);
+            let geometry = RowGeometry::new(line.as_ref(), first, self.char_width);
+            let left = geometry.x(column) + self.char_width - width;
+            if current < first || left > self.scroll_x - self.char_width * first as f32 {
+                let first_fit = (geometry.column(left).ceil() as usize).clamp(first, column);
+                self.scroll_x = self.scroll_x.max(self.char_width * first_fit as f32);
+            }
         }
         self.editing.as_mut().unwrap().reveal_caret = false;
     }
@@ -1396,9 +1420,7 @@ impl HitMap {
         let column = column_at(&row.content, self.tab_size, (offset - row.start) as usize);
         Some(Bounds::new(
             point(
-                self.bounds.left()
-                    + self.text_left
-                    + self.char_width * (column as f32 - self.first_column as f32),
+                self.bounds.left() + self.text_left + row.geometry.x(column),
                 self.bounds.top() - self.top_offset + self.line_height * i as f32,
             ),
             size(px(1.5), self.line_height),

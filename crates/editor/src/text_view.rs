@@ -23,7 +23,7 @@ use plastext_syntax::{Fold, Highlight, Language, Symbol, SyntaxTree};
 use crate::{
     Theme,
     folding::{self, FoldMark, Folds},
-    row_text::{VisibleText, column_at, offset_at, visible_text, word_at},
+    row_text::{RowGeometry, VisibleText, column_at, offset_at, visible_text, word_at},
     scroll::{ScrollPosition, scroll},
     sticky::sticky_rows,
     text_input::{TextInput, TextInputEvent},
@@ -1699,15 +1699,19 @@ impl TextView {
         self.apply_pending_line(cx);
         self.apply_pending_jump(cx);
         self.apply_scroll_sync(cx);
-        self.reveal_caret_x(text_width);
-        let first_column = (self.scroll_x / char_width) as usize;
-        let shift = char_width * first_column as f32 - self.scroll_x;
         let columns = (text_width / char_width).ceil() as usize + 2;
         let shaper = Shaper {
             text_system: &text_system,
             font,
             font_size,
         };
+        let whitespace = self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.document.read(cx).preferences.show_whitespace);
+        self.reveal_caret_x(text_width, columns, whitespace, &shaper, &theme);
+        let first_column = (self.scroll_x / char_width) as usize;
+        let shift = char_width * first_column as f32 - self.scroll_x;
 
         let row_count = (bounds.size.height / line_height).ceil() as usize + 1;
         let (ranges, err) = self.wrapping.visible(
@@ -1785,7 +1789,7 @@ impl TextView {
         let mut rows = Vec::with_capacity(visible_rows.len());
         let mut hit_rows = Vec::with_capacity(visible_rows.len());
         let bracket_pair = self.matching_brackets();
-        let mut max_columns = 0;
+        let mut max_width = px(0.);
         let mut previous_end = self.top;
         for (i, (start, bytes, starts_line)) in visible_rows.iter().enumerate() {
             if *start != previous_end {
@@ -1806,30 +1810,28 @@ impl TextView {
                 self.style.tab_size,
                 first_column..first_column + columns,
                 &row_spans,
-                self.editing
-                    .as_ref()
-                    .is_some_and(|editing| editing.document.read(cx).preferences.show_whitespace),
+                whitespace,
             );
             let width = visible.width;
-            max_columns = max_columns.max(width);
+            let text = shape_visible(visible, &theme, &shaper);
+            let geometry = RowGeometry::new(text.as_ref(), first_column, char_width);
+            max_width = max_width.max(char_width * first_column as f32 + geometry.x(width));
             let end = start + bytes.len() as u64;
+            let x = |offset: u64| {
+                let column = column_at(content, self.style.tab_size, (offset - start) as usize);
+                geometry.x(column) + shift
+            };
             let selected = selections
                 .iter()
                 .filter(|selection| selection.start < end && selection.end > *start)
                 .map(|selection| {
-                    let tab_size = self.style.tab_size;
-                    let column = |offset: u64| {
-                        let offset = (offset - start) as usize;
-                        if offset > content.len() {
-                            // The selection includes the line break.
-                            width + 1
-                        } else {
-                            column_at(content, tab_size, offset)
-                        }
+                    let right = if selection.end.min(end) > *start + content.len() as u64 {
+                        // Include one cell for a selected line break.
+                        geometry.x(width) + shift + char_width
+                    } else {
+                        x(selection.end.min(end))
                     };
-                    let x =
-                        |column: usize| char_width * (column as f32 - first_column as f32) + shift;
-                    x(column(selection.start.max(*start)))..x(column(selection.end.min(end)))
+                    x(selection.start.max(*start))..right
                 })
                 .collect();
             let mut matches: Vec<Range<Pixels>> = self
@@ -1840,32 +1842,14 @@ impl TextView {
                     find.matches[first..]
                         .iter()
                         .take_while(|found| found.start < end)
-                        .map(|found| {
-                            let tab_size = self.style.tab_size;
-                            let column = |offset: u64| {
-                                column_at(
-                                    content,
-                                    tab_size,
-                                    (offset.clamp(*start, end) - start) as usize,
-                                )
-                            };
-                            let x = |column: usize| {
-                                char_width * (column as f32 - first_column as f32) + shift
-                            };
-                            x(column(found.start))..x(column(found.end))
-                        })
+                        .map(|found| x(found.start.max(*start))..x(found.end.min(end)))
                         .collect()
                 })
                 .unwrap_or_default();
             if let Some((a, b)) = bracket_pair {
                 for offset in [a, b] {
                     if offset >= *start && offset < start + content.len() as u64 {
-                        let x = char_width
-                            * (column_at(content, self.style.tab_size, (offset - start) as usize)
-                                as f32
-                                - first_column as f32)
-                            + shift;
-                        matches.push(x..x + char_width);
+                        matches.push(x(offset)..x(offset + 1));
                     }
                 }
             }
@@ -1881,11 +1865,12 @@ impl TextView {
                 start: *start,
                 end,
                 content: bytes.slice(0..content.len()),
+                geometry,
                 fold,
             });
             rows.push(RowLayout {
                 number,
-                text: shape_visible(visible, &theme, &shaper),
+                text,
                 selected,
                 matches,
                 fold,
@@ -1914,7 +1899,7 @@ impl TextView {
         self.max_scroll_x = if self.word_wrap {
             px(0.)
         } else {
-            (char_width * (max_columns + 2) as f32 - text_width).max(px(0.))
+            (max_width + char_width * 2. - text_width).max(px(0.))
         };
         self.scroll_x = self.scroll_x.min(self.max_scroll_x);
 
@@ -1972,8 +1957,6 @@ impl TextView {
                 bounds,
                 gutter_width,
                 text_left: text_left + shift,
-                first_column,
-                char_width,
                 line_height,
                 top_offset: self.top_offset,
                 tab_size: self.style.tab_size,
@@ -2281,10 +2264,8 @@ struct RowLayout {
 struct HitMap {
     bounds: Bounds<Pixels>,
     gutter_width: Pixels,
-    /// Where `first_column` starts, relative to `bounds`.
+    /// Where each rendered slice starts, relative to `bounds`.
     text_left: Pixels,
-    first_column: usize,
-    char_width: Pixels,
     line_height: Pixels,
     top_offset: Pixels,
     tab_size: usize,
@@ -2300,6 +2281,7 @@ struct HitRow {
     end: u64,
     /// The row without its line break.
     content: Bytes,
+    geometry: RowGeometry,
     fold: Option<FoldMark>,
 }
 
@@ -2334,8 +2316,7 @@ impl HitMap {
             row.end
         } else {
             let x = position.x - self.bounds.left() - self.text_left;
-            let column =
-                (self.first_column as f32 + (x / self.char_width).round()).max(0.) as usize;
+            let column = row.geometry.column(x);
             row.start + offset_at(&row.content, self.tab_size, column) as u64
         };
         let x = position.x - self.bounds.left();

@@ -267,6 +267,40 @@ fn dispatched_keys_use_edit_context_and_reveal_the_caret(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn horizontally_scrolled_caret_and_tab_hits_follow_the_shaped_text(cx: &mut TestAppContext) {
+    let text = format!("{}\tend", "🧭".repeat(200));
+    let (_dir, view, _) = setup(cx, text.as_bytes(), false);
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), |_, _| view.clone())
+            .unwrap()
+    });
+    send(cx, &view, Input::DocumentEdge(true, false));
+    window
+        .update(cx, |view, window, cx| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(280.), px(100.)));
+            view.editing.as_mut().unwrap().reveal_caret = true;
+            for _ in 0..2 {
+                let layout = view.layout(bounds, window, cx);
+                let hits = &layout.hits;
+                let caret = hits.caret(text.len() as u64).unwrap();
+                let line = layout.rows[0].text.as_ref().unwrap();
+                assert!(view.scroll_x > px(0.));
+                assert!(caret.right() <= bounds.right() - px(SCROLLBAR_WIDTH));
+                assert!((caret.left() - hits.text_left - line.width).abs() < px(0.01));
+                let tab = text.find('\t').unwrap() as u64;
+                let left = hits.caret(tab).unwrap().left();
+                let right = hits.caret(tab + 1).unwrap().left();
+                for (fraction, expected) in [(0.4, tab), (0.6, tab + 1)] {
+                    let click = point(left + (right - left) * fraction, caret.center().y);
+                    assert_eq!(hits.hit(click).unwrap().offset, expected);
+                }
+            }
+            window.remove_window();
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn caret_scrolls_one_row_at_a_time_with_space_at_both_edges(cx: &mut TestAppContext) {
     let text: String = (0..100).map(|line| format!("line {line}\n")).collect();
     let (_dir, view, _other) = setup(cx, text.as_bytes(), false);

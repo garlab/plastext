@@ -124,6 +124,86 @@ fn newly_created_ignored_dotfile_can_be_reopened_from_the_tree(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn pasted_unicode_in_an_untitled_editor_uses_shaped_caret_positions(cx: &mut TestAppContext) {
+    use gpui::{EntityInputHandler, point};
+
+    let window = open(cx, None);
+    cx.simulate_keystrokes(window.into(), "cmd-n");
+    let doc = document(cx, window);
+    for text in [
+        "Proving wₖ→0 along any unbounded sequence would settle M1",
+        // The headless text system gives supplementary characters a double advance.
+        "Proving wₖ→0 🧭 along any unbounded sequence would settle M1",
+    ] {
+        cx.simulate_keystrokes(window.into(), "cmd-a");
+        paste(cx, window, text);
+        let handle: gpui::AnyWindowHandle = window.into();
+        handle
+            .update(cx, |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        let click = window
+            .update(cx, |workspace, window, cx| {
+                let TabView::Text(view) = &workspace.panes[&workspace.active_pane]
+                    .active_tab()
+                    .unwrap()
+                    .view
+                else {
+                    panic!("expected untitled source editor")
+                };
+                let mut run = window.text_style().to_run(text.len());
+                run.font = gpui::font(workspace.text_style.font_family.clone());
+                let line = window.text_system().shape_line(
+                    text.into(),
+                    workspace.text_style.font_size,
+                    &[run],
+                    None,
+                );
+                view.update(cx, |view, cx| {
+                    let origin = view
+                        .bounds_for_range(0..0, Default::default(), window, cx)
+                        .unwrap();
+                    let end = text.encode_utf16().count();
+                    assert_eq!(
+                        view.selected_text_range(false, window, cx).unwrap().range,
+                        end..end
+                    );
+                    for byte in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+                        let utf16 = text[..byte].encode_utf16().count();
+                        let x = origin.left() + line.x_for_index(byte);
+                        let caret = view
+                            .bounds_for_range(utf16..utf16, Default::default(), window, cx)
+                            .unwrap();
+                        assert!(
+                            (caret.left() - x).abs() < px(0.01),
+                            "caret at byte {byte} in {text}"
+                        );
+                        assert_eq!(
+                            view.character_index_for_point(point(x, origin.center().y), window, cx),
+                            Some(utf16)
+                        );
+                    }
+                    point(
+                        origin.left() + line.x_for_index(text.find("any").unwrap()),
+                        origin.center().y,
+                    )
+                })
+            })
+            .unwrap();
+        VisualTestContext::from_window(window.into(), cx).simulate_click(click, Default::default());
+        cx.simulate_keystrokes(window.into(), "z");
+        cx.update(|cx| {
+            assert!(doc.read(cx).is_untitled());
+            let version = doc.read(cx).version().unwrap();
+            let bytes = version.text().bytes(0..version.text().len()).unwrap();
+            assert_eq!(bytes.as_ref(), text.replace("any", "zany").as_bytes());
+        });
+    }
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui::test]
 fn untitled_close_prompts_only_for_nonempty_contents(cx: &mut TestAppContext) {
     let window = open(cx, None);
     cx.simulate_keystrokes(window.into(), "cmd-n");

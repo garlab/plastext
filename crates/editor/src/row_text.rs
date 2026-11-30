@@ -1,7 +1,8 @@
 //! Turning a row's bytes into the text shown on screen.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
+use gpui::{Pixels, ShapedLine, px};
 use plastext_syntax::Highlight;
 
 /// The on-screen part of a row.
@@ -17,8 +18,8 @@ pub(crate) struct VisibleText {
 /// The `columns` of a row's text, with tabs expanded and control characters
 /// made visible. `spans` are sorted highlights, with offsets into `bytes`.
 ///
-/// Each character counts as one column, which is exact for monospace text
-/// except for wide (e.g. CJK) characters.
+/// Columns count displayed scalars and expanded tab spaces. Their pixel
+/// positions come from the shaped text, including glyphs from fallback fonts.
 pub(crate) fn visible_text(
     bytes: &[u8],
     tab_size: usize,
@@ -101,6 +102,68 @@ pub(crate) fn visible_text_with_whitespace(
     visible
 }
 
+/// Pixel positions of the column boundaries in the shaped horizontal slice.
+/// Offscreen columns use the same nominal advance as horizontal scrolling.
+#[derive(Clone)]
+pub(super) struct RowGeometry {
+    first: usize,
+    advance: Pixels,
+    stops: Arc<[Pixels]>,
+}
+
+impl RowGeometry {
+    pub fn new(line: Option<&ShapedLine>, first: usize, advance: Pixels) -> Self {
+        let stops = line.map_or_else(Arc::default, |line| {
+            let mut glyphs = line.runs.iter().flat_map(|run| &run.glyphs).peekable();
+            // Equivalent to x_for_index at each displayed scalar boundary, in
+            // one pass. Several boundaries can share a shaped cluster's edge.
+            line.text
+                .char_indices()
+                .map(|(byte, _)| {
+                    while glyphs.next_if(|glyph| glyph.index < byte).is_some() {}
+                    glyphs.peek().map_or(line.width, |glyph| glyph.position.x)
+                })
+                .chain([line.width])
+                .collect()
+        });
+        Self {
+            first,
+            advance,
+            stops,
+        }
+    }
+
+    pub fn x(&self, column: usize) -> Pixels {
+        let Some(local) = column.checked_sub(self.first) else {
+            return -self.advance * (self.first - column) as f32;
+        };
+        self.stops.get(local).copied().unwrap_or_else(|| {
+            let end = self.stops.len().saturating_sub(1);
+            self.stops.last().copied().unwrap_or_default() + self.advance * (local - end) as f32
+        })
+    }
+
+    /// Fractional logical column, counting a tab's expanded spaces separately.
+    pub fn column(&self, x: Pixels) -> f32 {
+        let end = self.stops.len().saturating_sub(1);
+        let width = self.stops.last().copied().unwrap_or_default();
+        let local = if x < px(0.) {
+            x / self.advance
+        } else if x >= width {
+            end as f32 + (x - width) / self.advance
+        } else {
+            let right = self.stops.partition_point(|stop| *stop <= x);
+            if right == 0 {
+                0.
+            } else {
+                let left = right - 1;
+                left as f32 + (x - self.stops[left]) / (self.stops[right] - self.stops[left])
+            }
+        };
+        (self.first as f32 + local).max(0.)
+    }
+}
+
 /// Each character of a row with its byte offset, starting column and width
 /// in columns. Invalid UTF-8 shows as one replacement character per run.
 fn characters(
@@ -108,35 +171,35 @@ fn characters(
     tab_size: usize,
 ) -> impl Iterator<Item = (usize, usize, usize, usize)> + '_ {
     let tab_size = tab_size.max(1);
-    let mut column = 0;
     let mut offset = 0;
-    bytes.utf8_chunks().flat_map(move |chunk| {
-        let start = offset;
-        offset += chunk.valid().len() + chunk.invalid().len();
-        let invalid = (!chunk.invalid().is_empty()).then(|| {
-            (
-                start + chunk.valid().len(),
-                '\u{fffd}',
-                chunk.invalid().len(),
-            )
-        });
-        chunk
-            .valid()
-            .char_indices()
-            .map(move |(i, ch)| (start + i, ch, ch.len_utf8()))
-            .chain(invalid)
-            .map(move |(offset, ch, len)| {
-                let width = if ch == '\t' {
-                    tab_size - column % tab_size
-                } else {
-                    1
-                };
-                let character = (offset, len, column, width);
-                column += width;
-                character
-            })
-            .collect::<Vec<_>>()
-    })
+    bytes
+        .utf8_chunks()
+        .flat_map(move |chunk| {
+            let start = offset;
+            offset += chunk.valid().len() + chunk.invalid().len();
+            let invalid = (!chunk.invalid().is_empty()).then(|| {
+                (
+                    start + chunk.valid().len(),
+                    '\u{fffd}',
+                    chunk.invalid().len(),
+                )
+            });
+            chunk
+                .valid()
+                .char_indices()
+                .map(move |(i, ch)| (start + i, ch, ch.len_utf8()))
+                .chain(invalid)
+        })
+        .scan(0, move |column, (offset, ch, len)| {
+            let width = if ch == '\t' {
+                tab_size - *column % tab_size
+            } else {
+                1
+            };
+            let character = (offset, len, *column, width);
+            *column += width;
+            Some(character)
+        })
 }
 
 /// The column where the character at byte `offset` of a row starts, or the
@@ -152,14 +215,11 @@ pub(crate) fn column_at(bytes: &[u8], tab_size: usize, offset: usize) -> usize {
     width
 }
 
-/// The character boundary of a row nearest to the boundary before `column`.
-pub(crate) fn offset_at(bytes: &[u8], tab_size: usize, column: usize) -> usize {
+/// The source character boundary nearest to a (possibly fractional) display column.
+pub(crate) fn offset_at(bytes: &[u8], tab_size: usize, column: f32) -> usize {
     for (offset, len, start, width) in characters(bytes, tab_size) {
-        if column <= start {
-            return offset;
-        }
-        if column < start + width {
-            return if column - start <= width / 2 {
+        if column < (start + width) as f32 {
+            return if column - start as f32 <= width as f32 / 2. {
                 offset
             } else {
                 offset + len
@@ -237,11 +297,17 @@ mod tests {
         assert_eq!(column_at(row, 4, 3), 5);
         assert_eq!(column_at(row, 4, 6), 7);
         assert_eq!(column_at(row, 4, 99), 8);
-        assert_eq!(offset_at(row, 4, 0), 0);
-        assert_eq!(offset_at(row, 4, 2), 1, "nearer the tab's start");
-        assert_eq!(offset_at(row, 4, 3), 2, "nearer the tab's end");
-        assert_eq!(offset_at(row, 4, 6), 5);
-        assert_eq!(offset_at(row, 4, 50), row.len());
+        assert_eq!(offset_at(row, 4, 0.), 0);
+        assert_eq!(offset_at(row, 4, 2.4), 1, "nearer the tab's start");
+        assert_eq!(offset_at(row, 4, 2.6), 2, "nearer the tab's end");
+        assert_eq!(offset_at(row, 4, 6.), 5);
+        assert_eq!(offset_at(row, 4, 50.), row.len());
+
+        let row = b"a\xf0\x9f\tZ";
+        assert_eq!(visible_text(row, 4, 0..8, &[]).text, "a�  Z");
+        assert_eq!(column_at(row, 4, 3), 2);
+        assert_eq!(offset_at(row, 4, 2.), 3);
+        assert_eq!(column_at(row, 4, 4), 4);
     }
 
     #[test]
