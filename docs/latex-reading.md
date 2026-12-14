@@ -9,7 +9,9 @@ Files ending in `.tex` offer three modes:
 - **PDF Preview** compiles saved files with the existing offline pdfLaTeX
   integration. It preserves exact typesetting, package behavior and project
   input discovery. A notice identifies unsaved changes that are absent from the
-  compiled PDF. See [PDF and TeX preview](pdf-and-tex-preview.md).
+  compiled PDF. A file included by another document shows that root's PDF,
+  opening at the page where the file starts. See
+  [PDF and TeX preview](pdf-and-tex-preview.md#local-tex-increment).
 
 Click a mode; Cmd+Shift+V toggles Source and the last selected reading mode.
 Split with Cmd+D or Cmd+Shift+D to edit
@@ -19,7 +21,8 @@ Enable **View > Synchronize Scrolling** (or **Sync Scroll** in the status bar) t
 link Source and Rendered panes showing the same file. It is off by default and
 supports more than two panes. Source alignment uses the existing block source
 map; two Rendered panes can also follow positions inside included files. PDF
-Preview stays independent until a separate SyncTeX integration is available.
+Preview stays independent: SyncTeX only chooses where an included file's
+preview first opens.
 Rendered mode has the same draggable scrollbar as Markdown Preview; scrolling
 with it also updates linked panes when synchronization is enabled.
 The [example document](fixtures/latex-reading.tex) exercises the three modes.

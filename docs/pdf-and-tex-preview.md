@@ -230,6 +230,12 @@ Root detection honors `% !TeX root = main.tex`, accepts a document containing
 `\input`/`\include` references in the current and ancestor folders. It does not
 scan the entire repository. Ambiguous roots require an override.
 
+A file included by another document previews that root's PDF, named in the
+toolbar as **Root: main.tex**. Its first preview opens at the page where the
+file's content starts, located with the build's SyncTeX data; later rebuilds and
+restored sessions keep the reading position. Without SyncTeX data, or for a file
+that typesets nothing, the preview opens at the first page.
+
 The project boundary is the nearest Git root, otherwise the containing workspace
 folder, otherwise the opened file's folder. Discovery follows local includes
 and literal relative paths, including simple directory macros such as
@@ -306,8 +312,8 @@ not certification for arbitrary large documents.
 
 Tests cover private snapshots, same-length input changes, symlink rejection,
 outside-file/network/subprocess denial, read-only cached fonts, explicitly added
-input folders, automatic root/input discovery, project boundaries, atomic saves,
-included-file updates, new dependencies, save bursts, pause/resume, cancellation,
+input folders, automatic root/input discovery, SyncTeX first pages of included
+files, project boundaries, atomic saves, included-file updates, new dependencies, save bursts, pause/resume, cancellation,
 recovery on the next save and retaining a successful PDF after an error. The
 headless smoke test exercises the same compiler and PDF worker:
 
@@ -319,7 +325,7 @@ cargo run -p plastext-platform --example tex_probe -- /path/to/paper/main.tex --
 
 Still pending: XeLaTeX/LuaLaTeX, Biber and other generated-asset pipelines,
 Tectonic setup/downloads, persistent external-input permissions, unsaved-buffer overlays
-once editing is implemented, SyncTeX, configurable limits and cleanup after
+once editing is implemented, SyncTeX navigation and scroll sync, configurable limits and cleanup after
 crashes. Source is currently read-only;
 external editor saves drive automatic rebuilding. Sandbox validation on the
 oldest supported macOS, visual UI acceptance and large-project resource/frame

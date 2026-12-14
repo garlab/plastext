@@ -2,9 +2,10 @@ use super::snapshot::{Budget, Snapshot};
 use super::{Cancel, Config, Engine, check};
 use crate::pdf::{Document, PageInfo};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -18,6 +19,15 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct Compiled {
     pub document: Arc<Document>,
     pub info: PageInfo,
+    /// The first page with content from each project input, by its path.
+    first_pages: HashMap<PathBuf, u32>,
+}
+impl Compiled {
+    /// The first page showing `input`, a canonical path. `None` for files the
+    /// build did not typeset, or when SyncTeX data was unavailable.
+    pub fn first_page(&self, input: &Path) -> Option<u32> {
+        self.first_pages.get(input).copied()
+    }
 }
 
 impl Engine {
@@ -130,6 +140,8 @@ fn compile_in(config: &Config, cancel: &Cancel, private: &Path) -> Result<Compil
                 "-halt-on-error",
                 "-file-line-error",
                 "-recorder",
+                // Uncompressed, so locating an included file needs no inflater.
+                "-synctex=-1",
             ])
             .arg(format!("-jobname={job}"))
             .arg(format!("-output-directory={}", output.display()))
@@ -181,12 +193,20 @@ fn compile_in(config: &Config, cancel: &Cancel, private: &Path) -> Result<Compil
     for snapshot in &snapshots {
         snapshot.validate(cancel)?;
     }
+    let first_pages = super::synctex::first_pages(&artifact("synctex"), &source)
+        .into_iter()
+        .map(|(path, page)| (config.base.join(path), page))
+        .collect();
     let (document, info) = Document::open(&artifact("pdf"), cancel)?;
     // Recheck after native PDF validation as well; it can take time.
     for snapshot in &snapshots {
         snapshot.validate(cancel)?;
     }
-    Ok(Compiled { document, info })
+    Ok(Compiled {
+        document,
+        info,
+        first_pages,
+    })
 }
 
 fn quote(path: &Path) -> String {

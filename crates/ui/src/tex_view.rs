@@ -8,7 +8,10 @@ use model::Model;
 use plastext_buffer::{FileSource, LineIndex, OpenOptions};
 use plastext_editor::{EditingDocument, TextStyle, TextViewStatus, Theme};
 use plastext_syntax::Symbol;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::actions::TogglePreview as ToggleSource;
 actions!(tex_view, [Rebuild]);
@@ -357,6 +360,8 @@ impl TexView {
         }
         self.output_id = id;
         self.error = None;
+        // An included file's first preview opens where its content starts.
+        let source_page = self.model.read(cx).source_page(&output);
         self.prepare = Some(cx.spawn(async move |this, cx| {
             let document = output.document.clone();
             let result = cx
@@ -406,6 +411,8 @@ impl TexView {
                     pdf.set_zoom(this.zoom, this.style.font_size, cx);
                     if let Some(state) = this.staged_reading {
                         pdf.restore_reading_state(state, cx);
+                    } else if let Some(page) = source_page {
+                        pdf.scroll_to_offset(page.into(), cx);
                     }
                     pdf.set_visible(this.visible && (this.mode == Mode::Pdf), cx);
                     pdf
@@ -550,6 +557,11 @@ impl Render for TexView {
         let model = self.model.read(cx);
         let input = model.input.clone();
         let status = model.state.status.clone();
+        // The PDF is the including root's, not just this file.
+        let root_name = model
+            .including_root()
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned());
         let unsaved = self
             .editing_document(cx)
             .is_some_and(|doc| doc.read(cx).is_dirty());
@@ -652,10 +664,14 @@ impl Render for TexView {
                             .min_w_0()
                             .truncate()
                             .child(if self.mode == Mode::Pdf {
-                                if unsaved {
+                                let status = if unsaved {
                                     "Unsaved changes · PDF shows saved files".into()
                                 } else {
                                     status
+                                };
+                                match root_name {
+                                    Some(root) => format!("Root: {root} · {status}"),
+                                    None => status,
                                 }
                             } else {
                                 String::new()

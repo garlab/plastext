@@ -161,6 +161,22 @@ fn main() {
     .unwrap();
     let automatic = Config::automatic(&input, None, Engine::discover().unwrap()).unwrap();
     assert_eq!(tex::compile(&automatic, &cancel).unwrap().info.pages, 1);
+    // SyncTeX locates where each input starts in the root's PDF.
+    fs::write(
+        &input,
+        "\\documentclass{article}\\begin{document}Root\\newpage\\input{../shared/part}\\end{document}",
+    )
+    .unwrap();
+    let located = tex::compile(&automatic, &cancel).unwrap();
+    let canonical = |path: &str| project.path().join(path).canonicalize().unwrap();
+    assert_eq!(located.first_page(&canonical("paper/main.tex")), Some(1));
+    assert_eq!(located.first_page(&canonical("shared/part.tex")), Some(2));
+    assert_eq!(located.first_page(&canonical("private/secret.tex")), None);
+    fs::write(
+        &input,
+        "\\documentclass{article}\\begin{document}\\input{../shared/part}\\end{document}",
+    )
+    .unwrap();
     let (session, _events) = Session::start(automatic).unwrap();
     let wait = |predicate: &dyn Fn(&tex::State) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -204,7 +220,7 @@ fn main() {
     fs::write(&later, "Recovered").unwrap();
     wait(&|state| state.output.as_ref().is_some_and(|out| out.info.pages == 1));
     println!(
-        "TeX integration: compile, job name, BibTeX, atomic saves, included inputs, latest revision, retained preview, pause/resume, cancellation, additional input confinement, automatic discovery, new dependencies, recovery passed"
+        "TeX integration: compile, job name, BibTeX, atomic saves, included inputs, latest revision, retained preview, pause/resume, cancellation, additional input confinement, automatic discovery, SyncTeX first pages, new dependencies, recovery passed"
     );
 }
 #[cfg(not(target_os = "macos"))]

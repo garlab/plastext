@@ -2,6 +2,7 @@
 mod compiler;
 mod discovery;
 mod snapshot;
+mod synctex;
 
 pub use crate::pdf::Cancel;
 pub use compiler::{Compiled, compile};

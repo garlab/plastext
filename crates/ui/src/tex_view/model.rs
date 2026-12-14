@@ -1,12 +1,18 @@
 use gpui::{Context, EntityId, Task};
-use plastext_platform::tex::{Config, Engine, Session, State};
+use plastext_platform::tex::{Compiled, Config, Engine, Session, State};
 use plastext_settings::Tex;
-use std::{collections::HashSet, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// Splits share one build while choosing Source/Preview independently.
 pub(super) struct Model {
     pub input: PathBuf,
     source: PathBuf,
+    /// The edited file's canonical path, like the root's, once set up.
+    canonical_source: Option<PathBuf>,
     workspace: Option<PathBuf>,
     settings: Tex,
     root_override: Option<PathBuf>,
@@ -22,6 +28,7 @@ impl Model {
     pub fn new(input: PathBuf, workspace: Option<PathBuf>, settings: Tex) -> Self {
         Self {
             source: input.clone(),
+            canonical_source: None,
             input,
             workspace,
             settings,
@@ -56,6 +63,7 @@ impl Model {
         let compiler = self.settings.compiler.clone();
         let inputs = self.input_folders.clone();
         let explicit_root = self.root_override.is_some();
+        let source = self.source.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -71,13 +79,15 @@ impl Model {
                     }
                     .with_additional_inputs(&inputs)?;
                     let root = config.input.clone();
-                    Session::start(config).map(|(session, events)| (root, session, events))
+                    let source = source.canonicalize().ok();
+                    Session::start(config).map(|(session, events)| (root, source, session, events))
                 })
                 .await;
             let events = this
                 .update(cx, |this, cx| match result {
-                    Ok((root, session, events)) => {
+                    Ok((root, source, session, events)) => {
                         this.input = root;
+                        this.canonical_source = source;
                         session.set_paused(this.visible.is_empty());
                         this.accept(session.state(), cx);
                         this.session = Some(session);
@@ -138,6 +148,19 @@ impl Model {
         }
         self.state = state;
     }
+    /// The root document, when the edited file is only part of it.
+    pub fn including_root(&self) -> Option<&Path> {
+        self.canonical_source
+            .as_ref()
+            .is_some_and(|source| *source != self.input)
+            .then_some(self.input.as_path())
+    }
+    /// The page where the edited file's content starts in an including root's
+    /// PDF, so its preview can open there rather than at the title page.
+    pub fn source_page(&self, output: &Compiled) -> Option<u32> {
+        self.including_root()?;
+        output.first_page(self.canonical_source.as_deref()?)
+    }
     pub fn slow(&self) -> bool {
         self.state
             .started
@@ -179,6 +202,7 @@ impl Model {
         }
         self.source = source;
         if self.root_override.is_none() {
+            self.canonical_source = None;
             self.input = self.source.clone();
             self.state.output = None;
             self.rebuild(cx);
