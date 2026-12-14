@@ -279,6 +279,7 @@ impl MarkdownView {
             }
             this.diagrams.clear(owner, cx);
             this.clear_images(cx);
+            this.formulas.release_all(cx);
             if let Some(document) = this.editing_document.take() {
                 document.update(cx, |doc, _| {
                     doc.release_reading_position(this.reading_position.take());

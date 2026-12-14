@@ -10,7 +10,7 @@ use gpui::{Bounds, Corners, TextLayout, canvas, point, size};
 
 /// Formulas rendering at once, and kept rendered.
 const MAX_PENDING: usize = 4;
-const MAX_CACHED: usize = 256;
+pub(super) const MAX_CACHED: usize = 256;
 
 /// Stands in for an inline formula: a word character, so lines never break
 /// inside the run, with no kerning or ligatures against itself.
@@ -63,6 +63,13 @@ pub(super) struct Formula {
     tag: Option<Image>,
 }
 
+impl Formula {
+    #[cfg(test)]
+    fn images(&self) -> usize {
+        1 + usize::from(self.tag.is_some())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Formulas {
     cache: HashMap<FormulaKey, Option<Result<Formula, String>>>,
@@ -74,9 +81,55 @@ pub(super) struct Formulas {
     /// The first equation number of each display formula that numbers its
     /// equations, by block. `None` until the document has finished parsing.
     numbering: Option<Arc<HashMap<usize, u32>>>,
+    /// Images cached and released so far, to check that none is leaked.
+    #[cfg(test)]
+    pub(super) textures: Arc<TextureCounts>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TextureCounts {
+    pub cached: std::sync::atomic::AtomicUsize,
+    pub released: std::sync::atomic::AtomicUsize,
 }
 
 impl Formulas {
+    /// Drops a formula's images from GPUI's atlas. Dropping the `RenderImage`
+    /// alone keeps its texture for the app's lifetime, so reading math-heavy
+    /// documents would grow GPU memory without bound.
+    fn release(&self, formula: Formula, cx: &mut App) {
+        #[cfg(test)]
+        self.textures
+            .released
+            .fetch_add(formula.images(), Ordering::Relaxed);
+        cx.defer(move |cx| {
+            cx.drop_image(formula.body.image, None);
+            if let Some(tag) = formula.tag {
+                cx.drop_image(tag.image, None);
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_images(&self) -> usize {
+        self.cache
+            .values()
+            .filter_map(|entry| entry.as_ref()?.as_ref().ok())
+            .map(Formula::images)
+            .sum()
+    }
+
+    /// Releases every cached formula, when its view closes.
+    pub(super) fn release_all(&mut self, cx: &mut App) {
+        self.order.clear();
+        self.rows.clear();
+        for (_, entry) in std::mem::take(&mut self.cache) {
+            if let Some(Ok(formula)) = entry {
+                self.release(formula, cx);
+            }
+        }
+    }
+
     pub(super) fn zoom_changed(&mut self) {
         self.inline.clear();
         self.rows.clear();
@@ -487,10 +540,23 @@ impl MarkdownView {
             let formula = rendering.await;
             this.update(cx, |this, cx| {
                 let formulas = &mut this.formulas;
-                formulas.cache.insert(key.clone(), Some(formula));
+                // A formula evicted while rendering was never painted: drop it.
+                let Some(entry) = formulas.cache.get_mut(&key) else {
+                    return;
+                };
+                #[cfg(test)]
+                if let Ok(formula) = &formula {
+                    formulas
+                        .textures
+                        .cached
+                        .fetch_add(formula.images(), Ordering::Relaxed);
+                }
+                *entry = Some(formula);
                 while formulas.order.len() > MAX_CACHED {
                     if let Some(old) = formulas.order.pop_front() {
-                        formulas.cache.remove(&old);
+                        if let Some(Some(Ok(formula))) = formulas.cache.remove(&old) {
+                            formulas.release(formula, cx);
+                        }
                         formulas.rows.remove(&old);
                     }
                 }

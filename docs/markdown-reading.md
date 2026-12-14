@@ -40,6 +40,9 @@ Inline math works in prose, headings, links and table cells. Heading formulas
 follow the heading's size and zoom. Display math supports equation numbering.
 Find searches the TeX behind formulas and highlights the complete formula when
 it matches; copying uses the TeX, not the raster or its layout placeholders.
+Each view keeps its 256 most recently rendered formulas. Evicted formulas, and
+those of a closed view, release their GPU atlas textures, so reading long
+math-heavy documents does not grow GPU memory.
 
 Define macros in math using `\newcommand` or `\def`, for example:
 

@@ -122,3 +122,45 @@ fn table_columns_fit_content_and_share_edges_after_resize_and_zoom(cx: &mut Test
         }
     }
 }
+
+#[gpui::test]
+fn evicted_and_closed_formulas_release_their_textures(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("math.md");
+    let mut text = String::new();
+    for i in 0..8 {
+        text.push_str(&format!(
+            "Let $a_{{{i}}}$, $b^{{{i}}}$, $c_{{{i}}}$ and $d_{{{i}}}$ vary.\n\n$$x_{{{i}}} \\tag{{{i}}}$$\n\n"
+        ));
+    }
+    std::fs::write(&path, text).unwrap();
+    cx.update(crate::init);
+    let window = open_document(cx, path, DocumentFormat::Markdown);
+    VisualTestContext::from_window(window.into(), cx).simulate_resize(size(px(900.), px(1400.)));
+    // Every zoom renders all formulas again under new cache keys.
+    for step in 0..12 {
+        let zoom = 0.8 + step as f32 * 0.05;
+        window
+            .update(cx, |view, _, cx| view.set_zoom(zoom, px(14. * zoom), cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let (textures, cached) = window
+        .update(cx, |view, _, _| {
+            (
+                view.formulas.textures.clone(),
+                view.formulas.cached_images(),
+            )
+        })
+        .unwrap();
+    let created = textures.cached.load(Ordering::Relaxed);
+    let released = textures.released.load(Ordering::Relaxed);
+    assert!(created > math::MAX_CACHED, "only {created} formula images");
+    assert!(released > 0);
+    assert_eq!(released + cached, created);
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(textures.released.load(Ordering::Relaxed), created);
+}
