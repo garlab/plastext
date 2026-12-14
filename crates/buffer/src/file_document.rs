@@ -96,15 +96,24 @@ impl FileDocument {
         self.save_against(expected.path().to_owned(), Some(expected), options)
     }
 
-    /// First save of an untitled document. An existing destination must be a
-    /// version reviewed by the caller; a missing destination is never clobbered.
+    /// Save to a chosen path and adopt it on success: the first save of an
+    /// untitled document, or Save As, which leaves the original file unchanged.
+    /// An existing destination must be a version reviewed by the caller; a
+    /// missing destination is never clobbered, which also recreates a deleted
+    /// file at its old path. The document's existing file, by path or identity,
+    /// is refused: `begin_save` keeps its external-change checks.
     pub fn begin_save_as(
         &mut self,
         path: PathBuf,
         expected: Option<DiskVersion>,
         options: SaveOptions,
     ) -> Result<Option<SaveJob>, SaveFailure> {
-        if self.disk.is_some()
+        let own_file = self
+            .disk
+            .as_ref()
+            .zip(expected.as_ref())
+            .is_some_and(|(disk, dest)| disk.path() == dest.path() || disk.same_file(dest));
+        if own_file
             || expected
                 .as_ref()
                 .is_some_and(|version| version.path() != path)
@@ -177,7 +186,15 @@ impl FileDocument {
                 Ok(receipt.clone())
             }
             Err(failure) => {
-                if failure.kind == SaveFailureKind::Conflict || failure.target_may_have_changed {
+                // A failed Save As concerns its destination, not this file.
+                let own_file = self
+                    .disk
+                    .as_ref()
+                    .is_none_or(|disk| disk.path() == completion.path);
+                if own_file
+                    && (failure.kind == SaveFailureKind::Conflict
+                        || failure.target_may_have_changed)
+                {
                     self.conflict = true;
                 }
                 Err(failure.clone())
@@ -341,6 +358,7 @@ impl SaveJob {
         SaveCompletion {
             lease: self.lease,
             snapshot: self.snapshot,
+            path: self.path,
             result,
         }
     }
@@ -350,6 +368,7 @@ impl SaveJob {
 pub struct SaveCompletion {
     lease: Arc<()>,
     snapshot: DocumentSnapshot,
+    path: PathBuf,
     result: Result<SaveReceipt, SaveFailure>,
 }
 impl SaveCompletion {

@@ -129,6 +129,113 @@ fn cancelled_or_failed_first_save_keeps_the_untitled_contents() {
 }
 
 #[test]
+fn save_as_adopts_the_new_path_and_leaves_the_original_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("a.txt");
+    let copy = dir.path().join("b.txt");
+    fs::write(&original, "start").unwrap();
+    let mut doc = open(&original);
+    append(&mut doc, " edited");
+    let job = doc
+        .begin_save_as(copy.clone(), None, SaveOptions::default())
+        .unwrap()
+        .unwrap();
+    append(&mut doc, " later");
+    doc.finish_save(&job.run(&cancel(), |_| {})).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), b"start");
+    assert_eq!(fs::read(&copy).unwrap(), b"start edited");
+    assert_eq!(doc.disk_version().unwrap().path(), copy);
+    assert!(doc.session().is_dirty());
+    let pane = doc.session_mut().attach_pane(Selection::caret(0)).unwrap();
+    let base = doc.session().pane_snapshot(pane).unwrap();
+    doc.session_mut().undo(&base).unwrap();
+    doc.session_mut().detach_pane(pane);
+    assert!(!doc.session().is_dirty());
+    assert!(doc.session().can_undo());
+
+    // Later saves and external checks follow the adopted path only.
+    append(&mut doc, " again");
+    let job = doc.begin_save(SaveOptions::default()).unwrap();
+    doc.finish_save(&job.run(&cancel(), |_| {})).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"start edited again");
+    fs::write(&original, "outside").unwrap();
+    assert_eq!(check(&mut doc).state, ExternalState::Unchanged);
+}
+
+#[test]
+fn save_as_refuses_the_own_file_and_failures_keep_the_document_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    let link = dir.path().join("link.txt");
+    fs::write(&path, "start").unwrap();
+    fs::hard_link(&path, &link).unwrap();
+    let mut doc = open(&path);
+    append(&mut doc, " edited");
+    for (destination, expected) in [
+        (path.clone(), Some(DiskVersion::read(&path).unwrap())),
+        (link.clone(), Some(DiskVersion::read(&link).unwrap())),
+    ] {
+        let refused = doc
+            .begin_save_as(destination, expected, SaveOptions::default())
+            .err()
+            .unwrap();
+        assert_eq!(refused.kind, SaveFailureKind::Stale);
+    }
+
+    // Its own path claimed to be missing, a missing folder, then a reviewed
+    // destination that changes again. None of them is clobbered, and only a
+    // failure on this document's own file can mark it as conflicting.
+    let missing = dir.path().join("absent/b.txt");
+    let existing = dir.path().join("b.txt");
+    fs::write(&existing, "theirs").unwrap();
+    for destination in [&path, &missing, &existing] {
+        let reviewed = (destination == &existing).then(|| DiskVersion::read(&existing).unwrap());
+        let job = doc
+            .begin_save_as(destination.clone(), reviewed, SaveOptions::default())
+            .unwrap()
+            .unwrap();
+        if destination == &existing {
+            fs::write(&existing, "a newer outside version").unwrap();
+        }
+        let failure = doc.finish_save(&job.run(&cancel(), |_| {})).unwrap_err();
+        assert_eq!(
+            failure.kind == SaveFailureKind::Conflict,
+            destination == &existing
+        );
+        assert_eq!(doc.disk_version().unwrap().path(), path);
+        assert!(!doc.has_conflict());
+        assert!(doc.session().is_dirty());
+    }
+    assert_eq!(fs::read(&path).unwrap(), b"start");
+    assert!(!missing.exists());
+    assert_eq!(fs::read(&existing).unwrap(), b"a newer outside version");
+    let job = doc.begin_save(SaveOptions::default()).unwrap();
+    doc.finish_save(&job.run(&cancel(), |_| {})).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"start edited");
+}
+
+#[test]
+fn save_as_recreates_a_deleted_file_at_its_old_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    fs::write(&path, "start").unwrap();
+    let mut doc = open(&path);
+    append(&mut doc, " edited");
+    fs::remove_file(&path).unwrap();
+    assert_eq!(check(&mut doc).state, ExternalState::Missing);
+    assert!(doc.has_conflict());
+    let job = doc
+        .begin_save_as(path.clone(), None, SaveOptions::default())
+        .unwrap()
+        .unwrap();
+    doc.finish_save(&job.run(&cancel(), |_| {})).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"start edited");
+    assert!(!doc.session().is_dirty());
+    assert!(!doc.has_conflict());
+    assert_eq!(check(&mut doc).state, ExternalState::Unchanged);
+}
+
+#[test]
 fn saves_are_serialized_and_old_completion_does_not_clean_new_typing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("file");
