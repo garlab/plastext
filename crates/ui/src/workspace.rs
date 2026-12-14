@@ -47,6 +47,8 @@ mod menu_tests;
 #[cfg(test)]
 mod new_file_tests;
 mod opening;
+#[cfg(test)]
+mod save_as_tests;
 mod scroll_sync;
 pub mod session;
 pub(crate) mod welcome;
@@ -141,6 +143,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseTab, context),
         KeyBinding::new("cmd-shift-w", CloseWindow, context),
         KeyBinding::new("cmd-s", plastext_editor::actions::Save, context),
+        KeyBinding::new("cmd-shift-s", plastext_editor::actions::SaveAs, context),
         KeyBinding::new("cmd-c", plastext_editor::actions::Copy, Some("FileTree")),
         KeyBinding::new("cmd-x", plastext_editor::actions::Cut, Some("FileTree")),
         KeyBinding::new("cmd-v", plastext_editor::actions::Paste, Some("FileTree")),
@@ -443,6 +446,23 @@ impl Workspace {
     pub fn show_notice(&mut self, notice: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.notice = Some(notice.into());
         cx.notify();
+    }
+
+    /// Save or Save As for the active tab, e.g. while the file tree has focus.
+    fn save_active(&mut self, choose_path: bool, cx: &mut Context<Self>) {
+        let Some(document) = self.panes[&self.active_pane]
+            .active_tab()
+            .and_then(|tab| tab.view.editing_document(cx))
+        else {
+            return;
+        };
+        if document.read(cx).has_pending_input() {
+            self.show_notice("Finish the pending edit before saving.", cx);
+        } else if choose_path {
+            document.update(cx, |doc, cx| doc.save_as(cx));
+        } else {
+            document.update(cx, |doc, cx| doc.save(cx));
+        }
     }
 
     /// The window title for a project: its folder name, or the app name without one.
@@ -2133,16 +2153,12 @@ impl Render for Workspace {
                 |view| {
                     view.on_action(cx.listener(
                         |this, _: &plastext_editor::actions::Save, _, cx| {
-                            if let Some(document) = this.panes[&this.active_pane]
-                                .active_tab()
-                                .and_then(|tab| tab.view.editing_document(cx))
-                            {
-                                if document.read(cx).has_pending_input() {
-                                    this.show_notice("Finish the pending edit before saving.", cx);
-                                } else {
-                                    document.update(cx, |doc, cx| doc.save(cx));
-                                }
-                            }
+                            this.save_active(false, cx);
+                        },
+                    ))
+                    .on_action(cx.listener(
+                        |this, _: &plastext_editor::actions::SaveAs, _, cx| {
+                            this.save_active(true, cx);
                         },
                     ))
                 },

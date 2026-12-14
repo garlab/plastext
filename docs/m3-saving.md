@@ -4,7 +4,7 @@ The M3 file model is implemented in `plastext-buffer`. Its jobs can run on a
 worker while input continues against the shared document session. [Text/code
 editing](editing.md) uses its save and reload jobs, with filesystem watches and
 interactive conflict resolution. Untitled drafts choose a destination on first
-save. Save As for existing files and recovery-copy actions remain.
+save, and Save As writes an open file to a new path. Recovery-copy actions remain.
 
 ## Saving existing files
 
@@ -133,11 +133,19 @@ write still aborts it. Comparisons are read-only snapshots: unified diffs up to
 8 MiB, otherwise two paged views. Deletion keeps the document and pins a preview
 tab. Paired renames are followed only after checking the destination's identity
 and that the old path is gone; unpaired moves show the missing-file banner.
-Save As for existing files, recreation of deleted files and recovery-copy actions
-remain pending. Untitled buffers stay in memory until saved, then adopt the saved
-path while retaining undo history and split-pane state. First saves publish new
-files without replacing a concurrently created entry; replacing an existing file
-uses the usual version-checked save after the native Save dialog confirms it.
+Untitled buffers stay in memory until saved, then adopt the saved path while
+retaining undo history and split-pane state. Save As does the same for an open
+file: `begin_save_as` writes the current version to the chosen path, which the
+document then adopts; the original file is left unchanged. Choosing the
+document's existing file, by path or identity, is an ordinary Save, including its
+outside-change confirmation. Choosing a deleted file's old path recreates it. A
+destination open in another tab is refused. A failed Save As keeps the original's
+disk version, conflict state and change warning. New files are published without
+replacing a concurrently created entry; replacing an existing file uses the usual
+version-checked save after the native Save dialog confirms it. A new file gets
+default permissions rather than the original's metadata, and EditorConfig
+settings for the new path apply once the file is reopened. Recovery-copy actions
+remain pending.
 
 ## Validation
 
@@ -145,7 +153,10 @@ Tests cover byte-preserving streaming, cache isolation, cancellation, concurrent
 rewrites, path replacements, deletion, symlink retargeting, hard links, metadata,
 native macOS ACLs, oversized resource forks and retained recovery copies. Model
 tests cover serialized saves, continued typing, checkpoints/undo, clean reloads,
-dirty conflicts, missing files and stale/explicit resolution requests.
+dirty conflicts, missing files and stale/explicit resolution requests. Save As
+tests cover adopting the new path in split panes, refusing the document's own
+file and open destinations, keeping the original's state after failures,
+recreating deleted files, and moving Markdown and TeX previews to the new path.
 
 The headless diagnostic writes only a temporary copy of its input and checks
 every unchanged byte after both atomic and in-place saves:

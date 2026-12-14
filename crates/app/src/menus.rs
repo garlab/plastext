@@ -148,6 +148,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Open Folder…", ui::OpenFolder),
                 MenuItem::separator(),
                 MenuItem::action("Save", edit::Save),
+                MenuItem::action("Save As…", edit::SaveAs),
                 MenuItem::separator(),
                 MenuItem::action("Close Tab", ui::CloseTab),
                 MenuItem::action("Close Window", ui::CloseWindow),

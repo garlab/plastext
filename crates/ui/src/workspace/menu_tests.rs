@@ -344,6 +344,7 @@ fn readonly_views_disable_edit_menu_mutations_and_csv_can_toggle(cx: &mut TestAp
                     &edit::Undo,
                     &edit::Redo,
                     &edit::Save,
+                    &edit::SaveAs,
                     &edit::ShowCharacterPalette,
                 ] {
                     assert!(!window.is_action_available(action, cx), "{}", action.name());

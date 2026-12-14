@@ -38,7 +38,9 @@ metadata does not rebuild the document. Included files are read from disk;
 unsaved edits to an included file in another tab are not yet incorporated.
 
 The PDF compiler is activated only by visible PDF Preview panes. Native
-rendering has no dependency on PDF workers or a TeX installation.
+rendering has no dependency on PDF workers or a TeX installation. After Save As
+or a followed rename, PDF Preview redetects the root from the new path unless a
+root was chosen explicitly.
 
 ## Reading model
 

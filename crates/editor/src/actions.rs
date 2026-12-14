@@ -10,6 +10,7 @@ gpui::actions!(
         Undo,
         Redo,
         Save,
+        SaveAs,
         Find,
         FindNext,
         FindPrevious,

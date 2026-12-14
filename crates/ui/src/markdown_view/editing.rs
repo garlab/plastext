@@ -44,10 +44,18 @@ impl MarkdownView {
             .flatten()
     }
     pub(super) fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        self.save_document(false, cx);
+    }
+    pub(super) fn save_as(&mut self, _: &SaveAs, _: &mut Window, cx: &mut Context<Self>) {
+        self.save_document(true, cx);
+    }
+    fn save_document(&mut self, choose_path: bool, cx: &mut Context<Self>) {
         if let Some(document) = &self.editing_document {
             if document.read(cx).has_pending_input() {
                 self.notice = Some("Wait for pending input to finish before saving.".into());
                 cx.notify();
+            } else if choose_path {
+                document.update(cx, |document, cx| document.save_as(cx));
             } else {
                 document.update(cx, |document, cx| document.save(cx));
             }

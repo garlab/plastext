@@ -371,13 +371,19 @@ impl EditingDocument {
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
         if self.file_operation || self.is_saving() {
+            // Never leave a chosen Save As path for a later plain Save.
+            self.save_destination = None;
             return;
         }
         if self.is_untitled() && self.save_destination.is_none() {
             self.choose_save_path(cx);
             return;
         }
-        if self.external.change.is_some() && self.external.overwrite.is_none() {
+        // Save As writes elsewhere, so this file's outside changes don't apply.
+        if self.external.change.is_some()
+            && self.external.overwrite.is_none()
+            && self.save_destination.is_none()
+        {
             self.external.confirm_save = true;
             self.external.hidden = false;
             cx.notify();
@@ -442,10 +448,12 @@ impl EditingDocument {
         cx.notify();
     }
     fn save_now(&mut self, cx: &mut Context<Self>) {
+        let destination = self.save_destination.take();
         if self.file_operation {
             return;
         }
         let overwrite = self.external.overwrite.take();
+        let relocating = destination.is_some();
         let Some(file) = &mut self.file else {
             return;
         };
@@ -453,7 +461,7 @@ impl EditingDocument {
             let options = SaveOptions {
                 atomic: self.preferences.atomic_save,
             };
-            if let Some((path, expected)) = self.save_destination.take() {
+            if let Some((path, expected)) = destination {
                 file.begin_save_as(path, expected, options)
             } else if let Some(reviewed) = overwrite {
                 file.begin_overwrite(reviewed, options)
@@ -464,6 +472,11 @@ impl EditingDocument {
         let job = match job {
             Ok(Some(job)) => job,
             Ok(None) => return,
+            Err(error) if relocating => {
+                self.notice = Some(format!("Couldn't save: {}", error.message).into());
+                cx.notify();
+                return;
+            }
             Err(error) => {
                 self.notice = Some(format!("Couldn't overwrite: {}", error.message).into());
                 self.external_changed(cx);
@@ -479,8 +492,11 @@ impl EditingDocument {
         cx.spawn(async move |this, cx| {
             let completion = task.await;
             this.update(cx, |this, cx| {
+                let mut saved = false;
                 if let Some(file) = &mut this.file {
-                    this.notice = file.finish_save(&completion).err().map(|error| {
+                    let result = file.finish_save(&completion);
+                    saved = result.is_ok();
+                    this.notice = result.err().map(|error| {
                         let recovery = error
                             .recovery_path
                             .as_ref()
@@ -499,10 +515,13 @@ impl EditingDocument {
                         }
                     }
                 }
-                this.external.change = None;
-                this.external.reviewed = None;
-                this.external.confirm_save = false;
-                this.external_changed(cx);
+                // A failed Save As keeps this file's warnings and review state.
+                if saved || !relocating {
+                    this.external.change = None;
+                    this.external.reviewed = None;
+                    this.external.confirm_save = false;
+                    this.external_changed(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -516,10 +535,26 @@ impl EditingDocument {
         cx.notify();
     }
 
+    /// Save to a newly chosen path and adopt it, keeping undo history and panes.
+    /// The original file is left unchanged. Choosing this document's own file
+    /// is an ordinary Save, including its confirmation of outside changes.
+    pub fn save_as(&mut self, cx: &mut Context<Self>) {
+        if self.file_operation || self.is_saving() || self.file.is_none() {
+            return;
+        }
+        self.choose_save_path(cx);
+    }
+
     fn choose_save_path(&mut self, cx: &mut Context<Self>) {
-        // An empty workspace uses ".". Native save panels need an absolute
+        // Drafts start in the workspace folder, or "." without one; saved files
+        // start beside themselves. Native save panels need an absolute
         // directory rather than a file URL relative to the working directory.
-        let directory = match std::path::absolute(&self.save_directory) {
+        let directory = if self.is_untitled() {
+            self.save_directory.clone()
+        } else {
+            self.path.parent().map(PathBuf::from).unwrap_or_default()
+        };
+        let directory = match std::path::absolute(&directory) {
             Ok(directory) => directory,
             Err(error) => {
                 self.notice = Some(format!("Couldn't choose a save location: {error}").into());
@@ -553,6 +588,11 @@ impl EditingDocument {
                 this.save_preparing = false;
                 match selected {
                     Ok(Some((path, expected))) => {
+                        // A deleted file's old path is recreated like any new
+                        // destination; an existing own file is an ordinary Save.
+                        let own_file = this.disk_version().zip(expected.as_ref()).is_some_and(
+                            |(current, dest)| current.path() == dest.path() || current.same_file(dest),
+                        );
                         let in_use = Self::all(cx).iter().any(|doc| {
                             doc.entity_id() != cx.entity().entity_id() && {
                                 let doc = doc.read(cx);
@@ -561,7 +601,9 @@ impl EditingDocument {
                                 })
                             }
                         });
-                        if in_use {
+                        if own_file {
+                            this.save(cx);
+                        } else if in_use {
                             this.notice = Some("That file is already open. Choose a different name or close it first.".into());
                         } else {
                             this.save_destination = Some((path, expected));

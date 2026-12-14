@@ -151,6 +151,112 @@ fn dirty_file_banner_keeps_edits_and_save_requires_an_explicit_overwrite(cx: &mu
 }
 
 #[gpui::test]
+fn save_as_leaves_a_changed_original_and_its_own_file_still_confirms(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.txt");
+    let copy = dir.path().join("copy.txt");
+    std::fs::write(&path, "start").unwrap();
+    cx.update(crate::init);
+    let window = cx.add_window(|window, cx| {
+        let mut workspace = Workspace::new(None, Arc::default(), window, cx);
+        workspace.open_with_kind(path.clone(), None, OpenKind::Keep, window, cx);
+        workspace
+    });
+    cx.run_until_parked();
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("my edits".into())));
+    cx.simulate_keystrokes(window.into(), "cmd-a cmd-v");
+    std::fs::write(&path, "outside").unwrap();
+    check(window, cx);
+    let document = window
+        .update(cx, |workspace, _, cx| {
+            workspace.panes[&workspace.active_pane]
+                .active_tab()
+                .unwrap()
+                .view
+                .editing_document(cx)
+                .unwrap()
+        })
+        .unwrap();
+    cx.update(|cx| assert_eq!(document.read(cx).disk_change(), Some(DiskChange::Changed)));
+
+    // Choosing its own file is an ordinary Save, which asks before overwriting.
+    for destination in [&path, &copy] {
+        cx.simulate_keystrokes(window.into(), "cmd-shift-s");
+        cx.simulate_new_path_selection(|_| Some(destination.clone()));
+        cx.run_until_parked();
+        if destination == &path {
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "outside");
+            cx.update(|cx| assert!(document.read(cx).confirming_overwrite()));
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "my edits");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "outside");
+    check(window, cx);
+    cx.update(|cx| {
+        let document = document.read(cx);
+        assert_eq!(document.path(), copy);
+        assert!(!document.is_dirty());
+        assert_eq!(document.disk_change(), None);
+        assert!(!document.confirming_overwrite());
+    });
+    window
+        .update(cx, |workspace, _, _| {
+            assert_eq!(workspace.disk.paths, std::slice::from_ref(&copy));
+        })
+        .unwrap();
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui::test]
+fn save_as_recreates_a_deleted_file_at_its_old_path(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.txt");
+    std::fs::write(&path, "start").unwrap();
+    cx.update(crate::init);
+    let window = cx.add_window(|window, cx| {
+        let mut workspace = Workspace::new(None, Arc::default(), window, cx);
+        workspace.open_with_kind(path.clone(), None, OpenKind::Keep, window, cx);
+        workspace
+    });
+    cx.run_until_parked();
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("kept".into())));
+    cx.simulate_keystrokes(window.into(), "cmd-a cmd-v");
+    std::fs::remove_file(&path).unwrap();
+    check(window, cx);
+    let document = window
+        .update(cx, |workspace, _, cx| {
+            workspace.panes[&workspace.active_pane]
+                .active_tab()
+                .unwrap()
+                .view
+                .editing_document(cx)
+                .unwrap()
+        })
+        .unwrap();
+    cx.update(|cx| assert_eq!(document.read(cx).disk_change(), Some(DiskChange::Missing)));
+    // Save alone never recreates it; choosing its old path in Save As does.
+    cx.simulate_keystrokes(window.into(), "cmd-s");
+    assert!(!path.exists());
+    cx.simulate_keystrokes(window.into(), "cmd-shift-s");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+    check(window, cx);
+    cx.update(|cx| {
+        let document = document.read(cx);
+        assert_eq!(document.path(), path);
+        assert!(!document.is_dirty());
+        assert_eq!(document.disk_change(), None);
+        assert!(!document.confirming_overwrite());
+    });
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui::test]
 fn markdown_preview_refreshes_after_an_external_write(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("file.md");

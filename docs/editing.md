@@ -205,8 +205,11 @@ Remaining M3 work:
 - Column selection and restoring historical cursor selections on undo remain to
   implement. New File creates an untitled draft or starts inline naming in the
   focused navigation pane. Untitled drafts choose a destination on first save.
-- Save As for existing files and recovery-copy actions remain to integrate. Deleted files are not
-  recreated automatically; their open text remains available for copying.
+- **Save As** (⇧⌘S) writes a file open for editing, or a draft, to a new path
+  and switches its tabs to it, keeping undo history; the original file is left
+  unchanged. Like Save, it is not offered in read mode or for read-only files.
+  Deleted files are not recreated automatically; Save As can recreate them at
+  their old path or elsewhere. Recovery-copy actions remain to integrate.
 - Cut/copy are limited to 64 MiB. A cut whose selection is uncached first loads
   it and asks for Cut again; it never deletes before copying.
 

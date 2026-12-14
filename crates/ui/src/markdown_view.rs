@@ -21,7 +21,7 @@ use std::{
 
 use crate::actions::TogglePreview as ToggleSource;
 use crate::tab_view::format_size;
-use plastext_editor::actions::Save;
+use plastext_editor::actions::{Save, SaveAs};
 mod diagrams;
 mod editing;
 mod find;
@@ -555,6 +555,11 @@ impl MarkdownView {
         self.reset_list();
         self.list.scroll_to(anchor);
         cx.notify();
+    }
+
+    /// The rendered file's path, which follows its editing document.
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub fn duplicate(&self, cx: &mut Context<Self>) -> Entity<Self> {
@@ -1761,7 +1766,10 @@ impl Render for MarkdownView {
                 self.editing_document
                     .as_ref()
                     .is_some_and(|doc| doc.read(cx).is_editing() || doc.read(cx).is_dirty()),
-                |view| view.on_action(cx.listener(Self::save)),
+                |view| {
+                    view.on_action(cx.listener(Self::save))
+                        .on_action(cx.listener(Self::save_as))
+                },
             )
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::next_match))

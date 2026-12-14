@@ -1,6 +1,6 @@
 use super::*;
 use crate::EditingDocument;
-pub(super) use crate::actions::{Cut, Paste, Redo, Save, Undo};
+pub(super) use crate::actions::{Cut, Paste, Redo, Save, SaveAs, Undo};
 use gpui::{ElementInputHandler, EntityInputHandler, UTF16Selection};
 use plastext_buffer::{
     Bias, CursorCommand, Direction, PaneId, PendingCommand, Selection as BufferSelection,
@@ -125,6 +125,7 @@ enum Input {
     Undo,
     Redo,
     Save,
+    SaveAs,
 }
 
 #[derive(Clone)]
@@ -554,7 +555,7 @@ impl TextView {
         {
             return;
         }
-        if !matches!(input, Input::Save) {
+        if !matches!(input, Input::Save | Input::SaveAs) {
             self.cancel_find_navigation();
         }
         let multiple = self.all_selections().len() > 1
@@ -696,9 +697,16 @@ impl TextView {
     fn apply_input(&mut self, input: &Input, cx: &mut Context<Self>) -> Result<(), SessionError> {
         let editing = self.editing.as_mut().unwrap();
         let document = editing.document.clone();
-        if matches!(input, Input::Save) {
-            document.update(cx, |document, cx| document.save(cx));
-            return Ok(());
+        match input {
+            Input::Save => {
+                document.update(cx, |document, cx| document.save(cx));
+                return Ok(());
+            }
+            Input::SaveAs => {
+                document.update(cx, |document, cx| document.save_as(cx));
+                return Ok(());
+            }
+            _ => {}
         }
         let pane_id = editing.pane.ok_or(SessionError::Pending)?;
         let source = self.source.clone();
@@ -960,7 +968,7 @@ impl TextView {
                     editing.typing = None;
                 }
                 Input::Paste(_) => unreachable!(),
-                Input::Save => unreachable!(),
+                Input::Save | Input::SaveAs => unreachable!(),
             }
             if !matches!(input, Input::Vertical(..)) {
                 editing.goal_columns.clear();
@@ -1236,6 +1244,9 @@ impl TextView {
                 element
                     .on_action(
                         cx.listener(|this, _: &Save, _, cx| this.queue_input(Input::Save, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &SaveAs, _, cx| this.queue_input(Input::SaveAs, cx)),
                     )
                     .on_action(
                         cx.listener(|this, _: &Undo, _, cx| this.queue_input(Input::Undo, cx)),

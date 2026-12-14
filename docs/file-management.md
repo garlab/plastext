@@ -29,7 +29,8 @@ project folder. Untitled tabs keep their contents in memory until **⌘S** opens
 the system Save dialog in the project folder, or the working directory when no
 project is open. Closing a nonempty draft offers Save, Cancel and Discard;
 empty drafts close immediately. Saving keeps undo history and updates all split
-views of the draft. No automatic saving is performed.
+views of the draft. **⇧⌘S** (Save As) does the same for a file open for editing,
+starting beside it; the original stays on disk. No automatic saving is performed.
 
 Right-click a file or folder for these actions:
 

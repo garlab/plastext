@@ -3,11 +3,12 @@
 Plastext uses the native macOS menu bar. Menu commands share the same actions as
 keyboard shortcuts; editing commands apply to the focused control.
 
-- **File:** New File, New Window, Open File, Open Folder, Save, Close Tab and
-  Close Window. Open File adds selected files to the current window. Open Folder
+- **File:** New File, New Window, Open File, Open Folder, Save, Save As, Close
+  Tab and Close Window. Open File adds selected files to the current window. Open Folder
   opens a project window, reusing one already showing that folder. New File starts
   inline naming when the navigation pane has focus; otherwise it opens an untitled
-  tab in the active pane. Save asks for a destination for untitled tabs.
+  tab in the active pane. Save asks for a destination for untitled tabs. Save As
+  writes a file open for editing to a new path; its tabs follow the new file.
 - **Edit:** Undo/Redo, Cut/Copy/Paste, Select All, Find, Find Next/Previous and
   Find in Files. Clipboard commands work on editor text, search fields, Markdown
   or CSV selections, and files selected in the navigation pane. Read-only views
@@ -33,6 +34,7 @@ Save / Discard / Cancel prompt when there are unsaved changes.
 | ⌘O | Open File |
 | ⌘⌥O | Open Folder |
 | ⌘S | Save the active file, including while the navigation pane has focus |
+| ⇧⌘S | Save the active file under a new name |
 | ⌘W / ⌘⇧W | Close Tab / Close Window |
 | ⌘⌥B | Toggle Outline |
 | ⇧⌘V | Switch Source / Preview |

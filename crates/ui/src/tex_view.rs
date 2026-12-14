@@ -107,7 +107,16 @@ impl TexView {
         style: TextStyle,
         cx: &mut Context<Self>,
     ) -> Self {
-        let source_observer = cx.observe(&source, |_, _, cx| cx.notify());
+        let source_observer = cx.observe(&source, |this, source, cx| {
+            // The rendered view follows its document's path; build from there.
+            let path = source.read(cx).path();
+            if this.path != path {
+                this.path = path.to_owned();
+                let path = this.path.clone();
+                this.model.update(cx, |model, cx| model.relocate(path, cx));
+            }
+            cx.notify();
+        });
         let model_observer = cx.observe(&model, |this, _, cx| {
             this.prepare_output(cx);
             cx.notify();
@@ -257,6 +266,10 @@ impl TexView {
         self.error
             .clone()
             .or_else(|| self.model.read(cx).state.error.clone().map(Into::into))
+    }
+    #[cfg(test)]
+    pub(crate) fn build_root(&self, cx: &App) -> PathBuf {
+        self.model.read(cx).input.clone()
     }
     pub fn summary(&self, cx: &App) -> String {
         if self.mode != Mode::Pdf {
@@ -602,6 +615,13 @@ impl Render for TexView {
                 cx.listener(|this, _: &plastext_editor::actions::Save, _, cx| {
                     if let Some(document) = this.editing_document(cx) {
                         document.update(cx, |doc, cx| doc.save(cx));
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &plastext_editor::actions::SaveAs, _, cx| {
+                    if let Some(document) = this.editing_document(cx) {
+                        document.update(cx, |doc, cx| doc.save_as(cx));
                     }
                 }),
             )

@@ -170,6 +170,20 @@ impl Model {
         }
         self.rebuild(cx);
     }
+    /// Follow the edited file to a new path (Save As or a followed rename) and
+    /// redetect its root. Splits share this model, so later calls are no-ops.
+    /// An explicitly chosen root still applies.
+    pub fn relocate(&mut self, source: PathBuf, cx: &mut Context<Self>) {
+        if self.source == source {
+            return;
+        }
+        self.source = source;
+        if self.root_override.is_none() {
+            self.input = self.source.clone();
+            self.state.output = None;
+            self.rebuild(cx);
+        }
+    }
     pub fn choose_root(&mut self, input: PathBuf, cx: &mut Context<Self>) {
         self.root_override = Some(input.clone());
         self.input = input;
