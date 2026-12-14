@@ -32,6 +32,23 @@ pub fn set_application_icon(bytes: &[u8]) -> Result<(), &'static str> {
     if !image.isValid() {
         return Err("App icon contains no valid image representations");
     }
+    // AppKit keeps the icon rendered at twice its 512-point size, 8 MB, though
+    // the Dock draws it at most at 256 points. Limit it to that size and its
+    // 512-pixel representations, a quarter of the memory.
+    const MAX_PIXELS: isize = 512;
+    let representations = image.representations();
+    if representations
+        .iter()
+        .any(|representation| representation.pixelsWide() == MAX_PIXELS)
+    {
+        for representation in &representations {
+            if representation.pixelsWide() > MAX_PIXELS {
+                image.removeRepresentation(&representation);
+            }
+        }
+        let points = MAX_PIXELS as f64 / 2.;
+        image.setSize(objc2_foundation::NSSize::new(points, points));
+    }
     let application = NSApplication::sharedApplication(main_thread);
     // SAFETY: AppKit is accessed on the main thread and receives a valid,
     // non-null image. NSApplication retains it after this function returns.
