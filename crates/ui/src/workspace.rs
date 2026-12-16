@@ -34,7 +34,9 @@ use crate::{
     zoom::Zoom,
 };
 
+mod tab_drag;
 mod tab_menu;
+use tab_drag::DraggedTab;
 use tab_menu::TabMenu;
 pub(crate) mod file_actions;
 mod file_menu;
@@ -278,6 +280,7 @@ struct Pane {
     tabs: Vec<Tab>,
     active: Option<usize>,
     opening: Openings,
+    tab_scroll: gpui::ScrollHandle,
 }
 
 struct Tab {
@@ -311,6 +314,18 @@ impl Render for TabPathTooltip {
 impl Pane {
     fn active_tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active?)
+    }
+
+    /// Closing and moving a tab leave the same neighbouring tab selected.
+    fn take_tab(&mut self, index: usize) -> Tab {
+        let tab = self.tabs.remove(index);
+        self.opening.select();
+        self.opening.cancel(&tab.path);
+        self.active = (!self.tabs.is_empty()).then(|| {
+            let active = self.active.unwrap_or(0);
+            active.saturating_sub(usize::from(active >= index))
+        });
+        tab
     }
 }
 
@@ -973,6 +988,7 @@ impl Workspace {
         }
         let Some(tab) = self.panes.get_mut(&pane).and_then(|pane_state| {
             pane_state.active = Some(index);
+            pane_state.tab_scroll.scroll_to_item(index);
             pane_state.tabs.get(index)
         }) else {
             return;
@@ -1039,21 +1055,11 @@ impl Workspace {
         if index >= pane.tabs.len() {
             return;
         }
-        pane.opening.select();
-        pane.opening.cancel(&pane.tabs[index].path);
-        pane.tabs.remove(index).view.set_visible(false, cx);
-        if !pane.tabs.is_empty() {
-            let active = pane.active.unwrap_or(0);
-            let next = if active >= index {
-                active.saturating_sub(1)
-            } else {
-                active
-            };
-            let next = next.min(pane.tabs.len() - 1);
+        pane.take_tab(index).view.set_visible(false, cx);
+        if let Some(next) = pane.active {
             self.activate(pane_id, next, window, cx);
             return;
         }
-        pane.active = None;
         self.divider_drag = None;
         if self.layout.remove(pane_id) {
             self.panes.remove(&pane_id);
@@ -1871,9 +1877,10 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| this.focus_pane(id, cx)),
             )
-            .when(!pane.tabs.is_empty(), |pane_element| {
-                pane_element.child(self.render_tab_bar(id, theme, cx))
-            })
+            .when(
+                !pane.tabs.is_empty() || cx.has_active_drag(),
+                |pane_element| pane_element.child(self.render_tab_bar(id, theme, cx)),
+            )
             .children(
                 pane.active_tab()
                     .and_then(|tab| tab.view.editing_document(cx))
@@ -1892,22 +1899,36 @@ impl Workspace {
         let focused_pane = pane_id == self.active_pane;
         div()
             .id("tabs")
+            .debug_selector(move || format!("tab-bar-{pane_id}"))
             .h(px(TAB_BAR_HEIGHT))
             .flex_none()
             .flex()
             .overflow_x_scroll()
+            .track_scroll(&pane.tab_scroll)
+            .on_drop(cx.listener(Self::drop_tab))
             .bg(theme.surface)
             .border_b_1()
             .border_color(theme.border)
             .children(pane.tabs.iter().enumerate().map(|(index, tab)| {
                 let active = pane.active == Some(index);
+                let dirty = tab.view.is_dirty(cx);
+                let title = if dirty {
+                    format!("{} ●", tab.title).into()
+                } else {
+                    tab.title.clone()
+                };
+                let drag = DraggedTab::new(pane_id, tab, title.clone(), cx);
                 let path = (!tab
                     .view
                     .editing_document(cx)
                     .is_some_and(|doc| doc.read(cx).is_untitled()))
                 .then(|| tab.path.clone());
                 div()
-                    .id(("tab", index))
+                    .id(("tab", drag.view))
+                    .debug_selector(move || format!("tab-{pane_id}-{index}"))
+                    // Commit focus on click or drop, so a cancelled drag leaves it alone.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_drag(drag, DraggedTab::start)
                     .h_full()
                     .flex_none()
                     .flex()
@@ -1936,9 +1957,7 @@ impl Workspace {
                     })
                     .child(
                         div()
-                            .when(tab.preview && !tab.view.is_dirty(cx), |title| {
-                                title.italic()
-                            })
+                            .when(tab.preview && !dirty, |title| title.italic())
                             .when_some(
                                 git::color(
                                     self.git
@@ -1949,15 +1968,13 @@ impl Workspace {
                                 ),
                                 |title, color| title.text_color(color),
                             )
-                            .child(if tab.view.is_dirty(cx) {
-                                format!("{} ●", tab.title).into()
-                            } else {
-                                tab.title.clone()
-                            }),
+                            .child(title),
                     )
                     .child(
                         div()
                             .id(("close-tab", index))
+                            .debug_selector(move || format!("close-tab-{pane_id}-{index}"))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .px_1()
                             .rounded_sm()
                             .text_color(theme.text_muted)

@@ -77,7 +77,14 @@ build alongside the installed app.
 temporary preview tab, shown with an italic title; clicking another file reuses
 it. Double-click the file or its tab to keep it open; each split pane has its own
 preview tab. Files opened through Quick Open, search results or the command line
-stay open. Right-click a tab for **Close Others**, **Close Right**, **Close Left**
+stay open.
+
+Drag a tab along its tab bar to reorder it or onto another split's tab bar to
+move it there. The line marks the insertion point. Hold near either end to
+scroll, or press Escape to cancel. Moving a preview keeps it open. If the other
+pane already shows the same file in a tab, both tabs stay in place.
+
+Right-click a tab for **Close Others**, **Close Right**, **Close Left**
 or **Close Saved Files**, which apply to that pane; the first three keep the
 clicked tab open, and Close Saved Files keeps untitled drafts, modified files and
 files with unresolved disk changes. Right-click a file or folder for **Copy Path**
