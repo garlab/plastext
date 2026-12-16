@@ -51,17 +51,96 @@ fn tikz_figures_keep_source_captions_and_local_definitions() {
 }
 
 #[test]
+fn large_tikz_from_an_included_macro_stays_whole_at_the_call_site() {
+    let dir = tempfile::tempdir().unwrap();
+    let picture = format!(
+        "\\begin{{tikzpicture}}[x=.094cm,y=-.58cm,font=\\footnotesize]\n{}\\end{{tikzpicture}}",
+        "\\fill[sea] (0,0) circle[radius=.78pt];\n".repeat(680)
+    );
+    assert!(picture.len() > crate::BLOCK_TEXT_LIMIT);
+    std::fs::write(
+        dir.path().join("plot.tex"),
+        format!("\\newcommand{{\\plot}}{{%\n{picture}}}"),
+    )
+    .unwrap();
+    let text = r"\documentclass{article}
+\definecolor{sea}{HTML}{00665D}
+\input{plot.tex}
+\begin{document}
+\begin{figure}\centering
+\plot
+\caption{Distinct values}
+\end{figure}
+\end{document}";
+    let source = FileSource::from_bytes(text.as_bytes().to_vec());
+    let index = build_with_path(
+        &source,
+        &dir.path().join("main.tex"),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let blocks = index.parse_page(&source, 0, || false).unwrap();
+    let figure = &blocks[0];
+    assert_eq!(figure.kind, BlockKind::Tikz);
+    assert_eq!(figure.text, picture);
+    assert_eq!(
+        index.source_offset(figure.source.start),
+        text.find(r"\plot").unwrap()
+    );
+    assert!(blocks[1].text.contains("Distinct values"));
+    let input = index.tikz_source(figure).unwrap();
+    assert!(input.contains(r"\definecolor{sea}{HTML}{00665D}"));
+    assert!(input.ends_with(&picture));
+}
+
+#[test]
+fn tikz_worker_receives_only_literal_preamble_colors_in_order() {
+    let picture = r"\begin{tikzpicture}\fill[sea] (0,0) circle (1);\end{tikzpicture}";
+    let preamble = r"\documentclass{article}
+% \definecolor{comment}{HTML}{FFFFFF}
+\definecolor{sea}{RGB}{0,102,93}\definecolor{brick}{HTML}{B34021}
+{\definecolor{local}{HTML}{FFFFFF}}
+\definecolor{unsupported}{wave}{500}
+\definecolor{dynamic}{HTML}{\value}
+\definecolor {sea} {HTML} {00665D} % last definition wins
+\begin{document}
+\begin{verbatim}
+\definecolor{example}{HTML}{FFFFFF}
+\end{verbatim}";
+    let (source, index) = build_text(&format!("{preamble}\n{picture}"));
+    let blocks = index.parse_page(&source, 0, || false).unwrap();
+    let figure = blocks.iter().find(|b| b.kind == BlockKind::Tikz).unwrap();
+    assert_eq!(
+        index.tikz_source(figure).unwrap(),
+        format!(
+            r"\definecolor{{sea}}{{RGB}}{{0,102,93}}
+\definecolor{{brick}}{{HTML}}{{B34021}}
+\definecolor {{sea}} {{HTML}} {{00665D}}
+{picture}"
+        )
+    );
+}
+
+#[test]
 fn oversized_and_unterminated_tikz_pictures_keep_their_source() {
     for picture in [
         format!(
             r"\begin{{tikzpicture}}{}\end{{tikzpicture}}",
-            "a".repeat(crate::BLOCK_TEXT_LIMIT)
+            "a".repeat(MAX_TIKZ_BYTES)
+        ),
+        format!(
+            r"\begin{{tikzpicture}}{}\end{{tikzpicture}}",
+            "%\n".repeat(crate::DIAGRAM_LINE_LIMIT)
         ),
         String::from(r"\begin{tikzpicture}\node {unfinished};"),
     ] {
         let (source, index) = build_text(&format!(r"\begin{{document}}{picture}"));
         let blocks = index.parse_page(&source, 0, || false).unwrap();
-        assert!(blocks.iter().all(|b| b.kind != BlockKind::Tikz));
+        assert!(
+            blocks
+                .iter()
+                .all(|b| b.kind != BlockKind::Tikz && b.text.len() <= crate::BLOCK_TEXT_LIMIT)
+        );
         assert_eq!(
             blocks.iter().map(|b| b.text.as_str()).collect::<String>(),
             picture

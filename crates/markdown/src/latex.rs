@@ -4,6 +4,7 @@
 mod inputs;
 #[cfg(test)]
 mod tests;
+mod tikz;
 use crate::{
     Alignment, Block, BlockKind, DocumentIndex, DocumentSource, Heading, InlineStyle, Span,
 };
@@ -24,6 +25,8 @@ use std::{
 pub const MAX_SOURCE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PAGE_BLOCKS: usize = 4096;
+// Allow a complete picture as large as one latex-reader macro expansion.
+const MAX_TIKZ_BYTES: usize = 64 * 1024;
 
 pub(crate) struct LatexDocument {
     source: String,
@@ -226,20 +229,6 @@ fn cancel_error() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "LaTeX rendering cancelled")
 }
 
-impl DocumentIndex {
-    /// Replay the bindings in scope at the figure, including definitions inside its float.
-    pub fn tikz_source(&self, picture: &Block) -> Result<String, &'static str> {
-        let Some(latex) = &self.latex else {
-            return Ok(picture.text.clone());
-        };
-        latex
-            .index
-            .macro_context(picture.source.start)
-            .source_with_definitions(&picture.text, MAX_SOURCE_BYTES)
-            .ok_or("Incomplete or oversized LaTeX macro context")
-    }
-}
-
 fn alignment(align: lr::Align) -> Alignment {
     match align {
         lr::Align::Left | lr::Align::Justify => Alignment::Left,
@@ -331,9 +320,12 @@ impl Adapter {
         while !remaining.is_empty() {
             let block = self.block.as_mut().unwrap();
             let room = crate::BLOCK_TEXT_LIMIT.saturating_sub(block.text.len());
-            // Keep formulas and table rows intact within their own bounded limits.
-            let indivisible =
-                style.math || matches!(block.kind, BlockKind::TableRow { .. } | BlockKind::Math);
+            // Formulas, table rows and complete pictures have their own limits.
+            let indivisible = style.math
+                || matches!(
+                    block.kind,
+                    BlockKind::TableRow { .. } | BlockKind::Math | BlockKind::Tikz
+                );
             let mut count = if indivisible {
                 remaining.len()
             } else {
@@ -581,7 +573,7 @@ impl Adapter {
             }
             Event::Text(text) => self.append(&text, range, self.state.style.clone()),
             Event::TikzPicture(text) => {
-                let fits = text.len() <= crate::BLOCK_TEXT_LIMIT
+                let fits = text.len() <= MAX_TIKZ_BYTES
                     && text.lines().count() <= crate::DIAGRAM_LINE_LIMIT;
                 let kind = if fits {
                     BlockKind::Tikz
