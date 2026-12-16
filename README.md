@@ -90,6 +90,11 @@ clicked tab open, and Close Saved Files keeps untitled drafts, modified files an
 files with unresolved disk changes. Right-click a file or folder for **Copy Path**
 or **Copy Relative Path**. Drag the divider beside the Files/Search pane or
 between split panes to resize them.
+
+Reopening a folder restores its [tabs, pane layout and expanded
+folders](docs/folder-sessions.md). Collapsed folders stay closed. Expand one
+and the folders inside it open as you left them.
+
 **View > Synchronize Scrolling** links panes showing the same file, including
 Markdown Source/Preview and TeX Source/Rendered. It starts off; the **Sync Scroll**
 status bar button also toggles it. Carets and selections remain independent.

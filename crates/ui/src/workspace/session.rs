@@ -75,6 +75,7 @@ impl Workspace {
                     .position(|id| *id == self.active_pane)
                     .unwrap_or(0),
                 sidebar_width: self.sidebar_width.into(),
+                expanded_dirs: self.tree.as_ref()?.read(cx).expanded_dirs(),
                 zoom: self.zoom.percent(),
                 sync_scroll: self.scroll_sync.enabled,
             },
@@ -121,6 +122,13 @@ impl Workspace {
             .map(|id| (id, Pane::default()))
             .collect();
         self.sidebar_width = px(session.sidebar_width);
+        if !session.expanded_dirs.is_empty()
+            && let Some(tree) = &self.tree
+        {
+            tree.update(cx, |tree, cx| {
+                tree.restore_expanded(session.expanded_dirs, cx)
+            });
+        }
         self.zoom = Zoom::from_percent(session.zoom);
         self.scroll_sync.enabled = session.sync_scroll;
         for (pane, saved) in session.panes.into_iter().enumerate() {

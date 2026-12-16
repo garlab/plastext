@@ -502,6 +502,7 @@ mod tests {
         let storage = root.join("state/sessions.json");
         let saved = root.join("saved.txt");
         let explicit = root.join("explicit.txt");
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
         std::fs::write(&saved, "Saved tab\n").unwrap();
         std::fs::write(&explicit, "Explicit tab\n").unwrap();
         Sessions::save(
@@ -520,6 +521,7 @@ mod tests {
                     }],
                     active_pane: 0,
                     sidebar_width: 240.,
+                    expanded_dirs: vec!["src".into(), "src/nested".into()],
                     zoom: 100,
                     sync_scroll: false,
                 },
@@ -560,6 +562,10 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         let session = Sessions::load(&storage, &root).unwrap().unwrap();
+        assert_eq!(
+            session.expanded_dirs,
+            [PathBuf::from("src"), PathBuf::from("src/nested")]
+        );
         assert_eq!(
             session.panes[0]
                 .tabs

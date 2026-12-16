@@ -66,6 +66,7 @@ pub struct FileTreeView {
     focus: FocusHandle,
     scroll_handle: UniformListScrollHandle,
     listings: HashMap<PathBuf, Task<()>>,
+    pending_expansions: bool,
     relist: HashSet<PathBuf>,
     directory_versions: HashMap<PathBuf, DirectoryVersion>,
     creation: Option<Creation>,
@@ -111,6 +112,7 @@ impl FileTreeView {
             focus: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
             listings: HashMap::new(),
+            pending_expansions: false,
             relist: HashSet::new(),
             directory_versions: HashMap::new(),
             creation: None,
@@ -120,6 +122,35 @@ impl FileTreeView {
         };
         this.list(root, cx);
         this
+    }
+
+    pub(crate) fn expanded_dirs(&self) -> Vec<PathBuf> {
+        plastext_settings::session::expanded_dirs(self.tree.expanded_directories())
+    }
+
+    pub(crate) fn restore_expanded(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.tree.restore_expanded(paths);
+        self.list_expanded(cx);
+        cx.notify();
+    }
+
+    /// Discover the next level through real, visible rows. Never read a path
+    /// straight from the session or queue thousands of listings at startup.
+    fn list_expanded(&mut self, cx: &mut Context<Self>) {
+        const CONCURRENCY: usize = 8;
+        let available = CONCURRENCY.saturating_sub(self.listings.len());
+        let missing: Vec<_> = self
+            .tree
+            .visible_directories()
+            .iter()
+            .filter(|dir| !self.tree.is_loaded(dir) && !self.listings.contains_key(*dir))
+            .take(available + 1)
+            .cloned()
+            .collect();
+        self.pending_expansions = missing.len() > available;
+        for dir in missing.into_iter().take(available) {
+            self.list(dir, cx);
+        }
     }
 
     pub fn select(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -172,6 +203,13 @@ impl FileTreeView {
     pub(crate) fn refresh_external(&mut self, batch: &Batch, polled: bool, cx: &mut Context<Self>) {
         let ignore_changed = batch.ignore_rules_changed();
         for dir in self.tree.visible_directories().to_vec() {
+            // A queued first listing will already see the latest contents.
+            if self.pending_expansions
+                && !self.tree.is_loaded(&dir)
+                && !self.listings.contains_key(&dir)
+            {
+                continue;
+            }
             let forced = ignore_changed
                 || batch.affects_directory(&dir)
                 || self
@@ -356,6 +394,9 @@ impl FileTreeView {
                         return;
                     }
                     let Some((version, entries)) = result else {
+                        if this.pending_expansions {
+                            this.list_expanded(cx);
+                        }
                         return;
                     };
                     this.directory_versions.remove(&dir);
@@ -365,6 +406,7 @@ impl FileTreeView {
                         this.directory_versions.insert(dir.clone(), version);
                     }
                     // An unreadable directory shows as empty.
+                    let first = !this.tree.is_loaded(&dir);
                     let removed = this.tree.set_children(&dir, entries.unwrap_or_default());
                     if !removed.is_empty() {
                         let survives =
@@ -375,6 +417,9 @@ impl FileTreeView {
                         if this.selected.as_ref().is_some_and(|path| !survives(path)) {
                             this.selected = None;
                         }
+                    }
+                    if first || this.pending_expansions {
+                        this.list_expanded(cx);
                     }
                     cx.notify();
                 })

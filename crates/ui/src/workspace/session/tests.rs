@@ -46,9 +46,37 @@ fn one_pane(tabs: Vec<SessionTab>) -> Session {
         }],
         active_pane: 0,
         sidebar_width: 310.,
+        expanded_dirs: Vec::new(),
         zoom: 110,
         sync_scroll: false,
     }
+}
+
+#[gpui::test]
+fn folder_session_size_is_independent_of_collapsed_siblings(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let file = dir.path().join("sessions.json");
+    std::fs::create_dir_all(root.join("src/nested")).unwrap();
+    let mut state = one_pane(Vec::new());
+    state.expanded_dirs = vec!["src".into(), "src/nested".into()];
+    Sessions::save(&file, vec![(root.clone(), state)]).unwrap();
+    for i in 0..1000 {
+        std::fs::create_dir(root.join(format!("src/nested/closed-{i}"))).unwrap();
+    }
+    let window = open(cx, &root, Sessions::load(&file, &root).unwrap());
+    settle(cx);
+    window
+        .read_with(cx, |ws, cx| {
+            let tree = ws.tree.as_ref().unwrap().read(cx);
+            assert!(tree.is_directory(&root.join("src/nested/closed-999")));
+            assert_eq!(tree.watched_directories().len(), 3);
+        })
+        .unwrap();
+    let saved = snapshot(cx, window);
+    assert!(!Sessions::save(&file, vec![(root, saved)]).unwrap());
+    window.update(cx, |_, w, _| w.remove_window()).unwrap();
 }
 
 #[gpui::test]

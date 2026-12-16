@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 const VERSION: u32 = 1;
@@ -11,6 +11,8 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FOLDERS: usize = 20;
 const MAX_PANES: usize = 64;
 const MAX_TABS: usize = 4096;
+const MAX_EXPANDED_DIRS: usize = 4096;
+const MAX_EXPANDED_BYTES: usize = 128 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Session {
@@ -18,9 +20,34 @@ pub struct Session {
     pub panes: Vec<SessionPane>,
     pub active_pane: usize,
     pub sidebar_width: f32,
+    /// Only expanded directories, relative to the folder. The root is implicit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expanded_dirs: Vec<PathBuf>,
     pub zoom: u16,
     pub sync_scroll: bool,
 }
+
+fn valid_directory(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path.to_str().is_some_and(|s| !s.contains('\0'))
+        && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Limit the sidebar independently so a large tree can't prevent saving the tabs.
+/// The tree supplies sorted paths, with each parent before its descendants.
+pub fn expanded_dirs<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let mut bytes = 0;
+    paths
+        .filter(|path| valid_directory(path))
+        .take(MAX_EXPANDED_DIRS)
+        .take_while(|path| {
+            bytes += path.as_os_str().len();
+            bytes <= MAX_EXPANDED_BYTES
+        })
+        .map(Path::to_owned)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SessionLayout {
     Pane(usize),
@@ -111,6 +138,14 @@ impl Session {
             || self.active_pane >= self.panes.len()
             || !self.sidebar_width.is_finite()
             || !(0. ..=10000.).contains(&self.sidebar_width)
+            || self.expanded_dirs.len() > MAX_EXPANDED_DIRS
+            || self.expanded_dirs.iter().any(|path| !valid_directory(path))
+            || self
+                .expanded_dirs
+                .iter()
+                .map(|p| p.as_os_str().len())
+                .sum::<usize>()
+                > MAX_EXPANDED_BYTES
             || !(50..=200).contains(&self.zoom)
             || !layout(&self.layout, 0, &mut seen)
             || seen.contains(&false)
@@ -273,6 +308,7 @@ mod tests {
             layout: SessionLayout::Pane(0),
             active_pane: 0,
             sidebar_width: 240.,
+            expanded_dirs: Vec::new(),
             zoom: 100,
             sync_scroll: false,
             panes: vec![SessionPane {
@@ -297,6 +333,34 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn sidebar_paths_are_optional_relative_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = session(dir.path());
+        let legacy = serde_json::to_string(&state).unwrap();
+        assert!(!legacy.contains("expanded_dirs"));
+        assert_eq!(serde_json::from_str::<Session>(&legacy).unwrap(), state);
+        for invalid in ["", ".", "../outside", "a/../b", "bad\0path", "/absolute"] {
+            state.expanded_dirs = vec![invalid.into()];
+            assert!(state.validate().is_err(), "{invalid:?}");
+        }
+        let paths: Vec<_> = (0..MAX_EXPANDED_DIRS + 1)
+            .map(|i| PathBuf::from(format!("src/{i:04}")))
+            .collect();
+        state.expanded_dirs = expanded_dirs(paths.iter().map(PathBuf::as_path));
+        assert_eq!(state.expanded_dirs, paths[..MAX_EXPANDED_DIRS]);
+        state.validate().unwrap();
+        state.expanded_dirs = paths;
+        assert!(state.validate().is_err());
+
+        let long = PathBuf::from("x".repeat(128));
+        state.expanded_dirs = expanded_dirs(std::iter::repeat(long.as_path()));
+        assert_eq!(state.expanded_dirs.len(), MAX_EXPANDED_BYTES / 128);
+        state.validate().unwrap();
+        state.expanded_dirs.push(long);
+        assert!(state.validate().is_err());
+    }
+
     #[test]
     fn roundtrip_skip_unchanged_and_bound_folder_history() {
         let dir = tempfile::tempdir().unwrap();

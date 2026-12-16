@@ -1,6 +1,7 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs, io,
+    ops::Bound::{Excluded, Unbounded},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -132,7 +133,7 @@ pub fn read_dir(root: &Path, dir: &Path, options: &TreeOptions) -> io::Result<Ve
 pub struct FileTree {
     root: PathBuf,
     children: HashMap<PathBuf, Vec<Arc<DirEntry>>>,
-    expanded: HashSet<PathBuf>,
+    expanded: BTreeSet<PathBuf>,
     rows: Vec<TreeRow>,
     visible_directories: Vec<PathBuf>,
     revision: u64,
@@ -151,7 +152,7 @@ impl FileTree {
             visible_directories: vec![root.clone()],
             root,
             children: HashMap::new(),
-            expanded: HashSet::new(),
+            expanded: BTreeSet::new(),
             rows: Vec::new(),
             revision: 0,
         }
@@ -170,6 +171,20 @@ impl FileTree {
     /// Only directories whose children are currently displayed, including root.
     pub fn visible_directories(&self) -> &[PathBuf] {
         &self.visible_directories
+    }
+
+    /// Sparse, stable session state, including expansions hidden by a collapsed parent.
+    pub fn expanded_directories(&self) -> impl Iterator<Item = &Path> {
+        self.expanded
+            .iter()
+            .filter_map(|path| path.strip_prefix(&self.root).ok())
+            .filter(|path| !path.as_os_str().is_empty())
+    }
+
+    /// Seed the flags in one pass. Only entries found in real listings can become visible.
+    pub fn restore_expanded(&mut self, paths: Vec<PathBuf>) {
+        self.expanded = paths.into_iter().map(|p| self.root.join(p)).collect();
+        self.rebuild();
     }
 
     pub fn is_loaded(&self, dir: &Path) -> bool {
@@ -197,6 +212,22 @@ impl FileTree {
             .iter()
             .map(|entry| (&entry.path, entry.kind))
             .collect();
+        // A first listing has no previous entries to diff. Drop saved branches
+        // that no longer exist or are now files, looking only below this parent.
+        if !self.children.contains_key(dir) {
+            let stale: Vec<_> = self
+                .expanded
+                .range::<Path, _>((Excluded(dir), Unbounded))
+                .take_while(|path| path.starts_with(dir))
+                .filter_map(|path| {
+                    let child = dir.join(path.strip_prefix(dir).ok()?.components().next()?);
+                    (current.get(&child) != Some(&EntryKind::Dir)).then(|| path.clone())
+                })
+                .collect();
+            for path in stale {
+                self.expanded.remove(&path);
+            }
+        }
         let removed: Vec<_> = self
             .children
             .get(dir)
@@ -391,6 +422,42 @@ mod tests {
         assert_eq!(tree.rows().len(), 8);
         assert!(!tree.toggle(&z), "z's listing is kept while collapsed");
         assert_eq!(tree.rows().len(), 10);
+    }
+
+    #[test]
+    fn restoring_removes_stale_branches_without_expanding_collapsed_parents() {
+        let project = project();
+        let root = project.path();
+        let options = TreeOptions::default();
+        let mut tree = FileTree::new(root.to_owned());
+        tree.restore_expanded(
+            [
+                "target/hidden",
+                "missing/child",
+                "b.txt",
+                "z",
+                "z/inner",
+                "z/gone",
+                "z/c.txt/child",
+            ]
+            .map(PathBuf::from)
+            .to_vec(),
+        );
+        tree.set_children(root, read_dir(root, root, &options).unwrap());
+        assert_eq!(
+            tree.visible_directories(),
+            [root.to_owned(), root.join("z")]
+        );
+        let z = root.join("z");
+        tree.set_children(&z, read_dir(root, &z, &options).unwrap());
+        assert_eq!(
+            tree.expanded_directories().collect::<Vec<_>>(),
+            ["target/hidden", "z", "z/inner"].map(Path::new)
+        );
+        assert_eq!(
+            tree.visible_directories(),
+            [root.to_owned(), root.join("z"), root.join("z/inner")]
+        );
     }
 
     #[test]

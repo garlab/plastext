@@ -104,6 +104,69 @@ fn reopening_collapsed_folders_refreshes_cached_descendants(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn saved_expansions_load_only_visible_branches_and_follow_later_clicks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["a/nested", "b/nested", "closed"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("notes.txt"), "").unwrap();
+    }
+    let tree = open(cx, root);
+    for path in ["b", "b/nested", "b", "a", "a/nested"] {
+        click(cx, &tree, &root.join(path));
+    }
+    let saved = tree.read_with(cx, |tree, _| tree.expanded_dirs());
+    assert_eq!(saved, ["a", "a/nested", "b/nested"].map(PathBuf::from));
+    drop(tree);
+
+    let tree = open(cx, root);
+    tree.update(cx, |tree, cx| tree.restore_expanded(saved.clone(), cx));
+    cx.run_until_parked();
+    tree.read_with(cx, |tree, _| {
+        assert_eq!(tree.expanded_dirs(), saved);
+        assert_eq!(
+            tree.watched_directories(),
+            [root.to_owned(), root.join("a"), root.join("a/nested")]
+        );
+        for path in ["b", "b/nested", "closed"] {
+            assert!(!tree.tree.is_loaded(&root.join(path)));
+        }
+    });
+    assert!(paths(cx, &tree).contains(&root.join("a/nested/notes.txt")));
+    click(cx, &tree, &root.join("b"));
+    assert!(paths(cx, &tree).contains(&root.join("b/nested/notes.txt")));
+    tree.update(cx, |tree, _| tree.tree.collapse_all());
+    tree.read_with(cx, |tree, _| assert!(tree.expanded_dirs().is_empty()));
+}
+
+#[gpui::test]
+fn restore_drains_wide_branches_and_respects_collapse_during_loading(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut saved = Vec::new();
+    for n in 0..24 {
+        let name = format!("dir{n:02}");
+        fs::create_dir_all(root.join(&name).join("child")).unwrap();
+        saved.push(PathBuf::from(&name));
+        saved.push(PathBuf::from(&name).join("child"));
+    }
+    let tree = open(cx, root);
+    tree.update(cx, |tree, cx| {
+        tree.restore_expanded(saved, cx);
+        tree.refresh_external(&Batch::default(), true, cx);
+        assert!(tree.listings.len() < 24);
+        tree.click(0, 1, cx);
+    });
+    cx.run_until_parked();
+    tree.read_with(cx, |tree, _| {
+        assert!(tree.listings.is_empty());
+        assert!(!tree.tree.is_loaded(&root.join("dir00/child")));
+        assert!(tree.tree.is_loaded(&root.join("dir23/child")));
+        assert_eq!(tree.watched_directories().len(), 1 + 23 * 2);
+    });
+}
+
+#[gpui::test]
 fn metadata_poll_reloads_changed_directories_without_rebuilding_unchanged_rows(
     cx: &mut TestAppContext,
 ) {
