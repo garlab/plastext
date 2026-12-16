@@ -457,7 +457,7 @@ impl MarkdownView {
                             theme.find_match
                         })
                     })
-                    .child(display_formula(formula, ix));
+                    .child(display_formula(formula, ix, self.zoom));
                 self.selectable(
                     ix,
                     0,
@@ -595,41 +595,46 @@ fn image(raster: plastext_math::Raster, scale: f32) -> Result<Image, String> {
     })
 }
 
-/// A display formula centered in the column, with its tag against the right
-/// edge on the same baseline, as KaTeX lays them out. Too wide a formula
-/// scrolls sideways.
-fn display_formula(formula: &Formula, ix: usize) -> AnyElement {
+/// Center the body between equal flexible margins while there's room. The
+/// right margin must fit the tag and a gap, so the body can shift left before
+/// the whole row needs to scroll.
+fn display_formula(formula: &Formula, ix: usize, zoom: f32) -> AnyElement {
     let Formula { body, tag } = formula;
+    let tag_space = tag.as_ref().map_or(0., |tag| tag.width + BODY_SIZE * zoom);
     let above = body
         .baseline
         .max(tag.as_ref().map_or(0., |tag| tag.baseline));
     let below =
         (body.height - body.baseline).max(tag.as_ref().map_or(0., |tag| tag.height - tag.baseline));
+    let aligned = |part: &'static str, image: &Image| {
+        gpui::img(image.image.clone())
+            .debug_selector(move || format!("md-math-{part}-{ix}"))
+            .flex_none()
+            .mt(px(above - image.baseline))
+            .w(px(image.width))
+            .h(px(image.height))
+    };
     div()
         .id(("md-math", ix))
+        .debug_selector(move || format!("md-math-{ix}"))
         .w_full()
         .overflow_x_scroll()
         .child(
             div()
-                .relative()
-                .min_w_full()
+                .w_full()
+                .min_w(px(body.width + tag_space))
                 .h(px(above + below))
                 .flex()
                 .justify_center()
-                .child(
-                    gpui::img(body.image.clone())
-                        .flex_none()
-                        .mt(px(above - body.baseline))
-                        .w(px(body.width))
-                        .h(px(body.height)),
-                )
+                .when(tag.is_some(), |row| row.child(div().flex_1()))
+                .child(aligned("body", body))
                 .children(tag.as_ref().map(|tag| {
-                    gpui::img(tag.image.clone())
-                        .absolute()
-                        .right_0()
-                        .top(px(above - tag.baseline))
-                        .w(px(tag.width))
-                        .h(px(tag.height))
+                    div()
+                        .flex_1()
+                        .min_w(px(tag_space))
+                        .flex()
+                        .justify_end()
+                        .child(aligned("tag", tag))
                 })),
         )
         .into_any_element()

@@ -124,6 +124,60 @@ fn table_columns_fit_content_and_share_edges_after_resize_and_zoom(cx: &mut Test
 }
 
 #[gpui::test]
+fn display_math_keeps_equation_tags_clear_of_the_body(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("equations.tex");
+    std::fs::write(
+        &path,
+        r"\begin{document}
+\begin{equation}
+\boxed{\quad D_\sigma\in L^s \quad\Longleftrightarrow\quad
+\sup_n\|\min(h_n,h_n\circ\sigma)\|_s<\infty
+\quad\Longleftrightarrow\quad 0<s<q_*,
+\qquad 2.6933<q_*<2.6936.\quad}
+\tag{CM2}\label{ap:CM2}
+\end{equation}
+\begin{equation}a=b\end{equation}
+\end{document}",
+    )
+    .unwrap();
+    cx.update(crate::init);
+    let window = open_document(cx, path, DocumentFormat::Latex);
+    for (width, zoom) in [(900., 1.), (420., 1.5)] {
+        VisualTestContext::from_window(window.into(), cx)
+            .simulate_resize(size(px(width), px(600.)));
+        window
+            .update(cx, |view, _, cx| view.set_zoom(zoom, px(14. * zoom), cx))
+            .unwrap();
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        let column = visual.debug_bounds("md-math-0").unwrap();
+        let body = visual.debug_bounds("md-math-body-0").unwrap();
+        let tag = visual.debug_bounds("md-math-tag-0").unwrap();
+        assert!(tag.left() >= body.right() + px(12. * zoom));
+        assert_eq!(body.left(), column.left());
+        let short = visual.debug_bounds("md-math-body-1").unwrap();
+        let number = visual.debug_bounds("md-math-tag-1").unwrap();
+        assert!((short.center().x - column.center().x).abs() <= px(1.));
+        assert!((number.right() - column.right()).abs() <= px(1.));
+    }
+    // The end of a wide equation and its tag must be reachable together.
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    let column = visual.debug_bounds("md-math-0").unwrap();
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: column.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-2000.), px(0.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    let body = visual.debug_bounds("md-math-body-0").unwrap();
+    let tag = visual.debug_bounds("md-math-tag-0").unwrap();
+    assert!(body.right() > column.left() && body.right() < tag.left());
+    assert!((tag.right() - column.right()).abs() <= px(1.));
+}
+
+#[gpui::test]
 fn evicted_and_closed_formulas_release_their_textures(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("math.md");
