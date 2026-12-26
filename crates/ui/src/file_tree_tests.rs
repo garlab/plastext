@@ -104,6 +104,33 @@ fn reopening_collapsed_folders_refreshes_cached_descendants(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn reveal_refreshes_stale_entries_and_yields_to_newer_selections(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let tree = open(cx, root);
+    let target = root.join("new/nested/target.txt");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    fs::write(&target, "").unwrap();
+    tree.update(cx, |tree, cx| tree.reveal(target.clone(), cx));
+    cx.run_until_parked();
+    tree.read_with(cx, |tree, _| {
+        assert_eq!(tree.selected(), Some(target.clone()))
+    });
+    click(cx, &tree, &root.join("new"));
+    tree.update(cx, |tree, cx| {
+        tree.reveal(target, cx);
+        assert!(tree.pending_reveal.is_some());
+        tree.click(0, 1, cx);
+    });
+    cx.run_until_parked();
+    tree.read_with(cx, |tree, _| {
+        assert_eq!(tree.selected(), Some(root.join("new")));
+        assert_eq!(tree.watched_directories(), [root.to_owned()]);
+        assert!(tree.pending_reveal.is_none());
+    });
+}
+
+#[gpui::test]
 fn saved_expansions_load_only_visible_branches_and_follow_later_clicks(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

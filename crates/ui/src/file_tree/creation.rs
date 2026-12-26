@@ -29,6 +29,7 @@ impl FileTreeView {
         if !parent.starts_with(self.tree.root()) {
             return;
         }
+        self.pending_reveal = None;
         if let Some(creation) = &self.creation
             && creation.parent == parent
             && creation.folder == folder
@@ -249,6 +250,7 @@ impl FileTreeView {
                                     return;
                                 }
                                 this.cancel_create(window, cx);
+                                this.pending_reveal = None;
                                 this.tree.collapse_all();
                                 if let Some(path) = &this.selected {
                                     this.selected = this

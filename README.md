@@ -84,7 +84,14 @@ move it there. The line marks the insertion point. Hold near either end to
 scroll, or press Escape to cancel. Moving a preview keeps it open. If the other
 pane already shows the same file in a tab, both tabs stay in place.
 
-Right-click a tab for **Close Others**, **Close Right**, **Close Left**
+Right-click a project file's tab and choose **Show in Files Pane** to expand
+its folders, scroll to the file and focus it without switching tabs. Right-click
+a folder or file in the Files pane and choose **Show in Finder** on macOS,
+**Show in File Explorer** on Windows or **Show in File Manager** on Linux.
+For a folder, this opens its contents. For a file, it selects the file in its
+containing folder.
+
+The tab menu also offers **Close Others**, **Close Right**, **Close Left**
 or **Close Saved Files**, which apply to that pane; the first three keep the
 clicked tab open, and Close Saved Files keeps untitled drafts, modified files and
 files with unresolved disk changes. Right-click a file or folder for **Copy Path**

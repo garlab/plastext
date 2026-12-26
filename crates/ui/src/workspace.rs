@@ -385,6 +385,10 @@ impl Workspace {
                         );
                     }
                     FileTreeEvent::Action(action) => this.file_action(*action, window, cx),
+                    FileTreeEvent::RevealFailed(path) => this.show_notice(
+                        format!("{} is missing or hidden in the Files pane.", path.display()),
+                        cx,
+                    ),
                     FileTreeEvent::New { folder } => this.new_tree_item(None, *folder, window, cx),
                     FileTreeEvent::Create { path, folder } => this.start_file_operation(
                         file_actions::Operation {
@@ -398,8 +402,8 @@ impl Workspace {
                         window,
                         cx,
                     ),
-                    FileTreeEvent::ContextMenu { path, position } => {
-                        this.open_file_menu(path.clone(), *position, window, cx);
+                    FileTreeEvent::ContextMenu { entry, position } => {
+                        this.open_file_menu(entry.as_deref(), *position, window, cx);
                     }
                 }),
             );

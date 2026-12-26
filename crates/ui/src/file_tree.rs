@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -11,7 +11,7 @@ use gpui::{
 };
 use plastext_editor::Theme;
 use plastext_platform::watch::Batch;
-use plastext_project::{EntryKind, FileTree, TreeOptions, read_dir};
+use plastext_project::{DirEntry, EntryKind, FileTree, TreeOptions, read_dir};
 
 use crate::icon_themes::{IconThemes, language_id};
 use plastext_settings::icons::Appearance;
@@ -36,12 +36,13 @@ pub enum FileTreeEvent {
         folder: bool,
     },
     Action(FileAction),
+    RevealFailed(PathBuf),
     Open {
         path: PathBuf,
         preview: bool,
     },
     ContextMenu {
-        path: Option<PathBuf>,
+        entry: Option<Arc<DirEntry>>,
         position: Point<Pixels>,
     },
 }
@@ -63,6 +64,7 @@ pub struct FileTreeView {
     tree: FileTree,
     options: Arc<TreeOptions>,
     selected: Option<PathBuf>,
+    pending_reveal: Option<PendingReveal>,
     focus: FocusHandle,
     scroll_handle: UniformListScrollHandle,
     listings: HashMap<PathBuf, Task<()>>,
@@ -73,6 +75,11 @@ pub struct FileTreeView {
     git_status: Option<Arc<plastext_git::RepositorySet>>,
     icons: Entity<IconThemes>,
     _icons_changed: Subscription,
+}
+
+struct PendingReveal {
+    path: PathBuf,
+    directory: PathBuf,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -109,6 +116,7 @@ impl FileTreeView {
             tree: FileTree::new(root.clone()),
             options: Arc::new(options),
             selected: None,
+            pending_reveal: None,
             focus: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
             listings: HashMap::new(),
@@ -154,9 +162,61 @@ impl FileTreeView {
     }
 
     pub fn select(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.pending_reveal = None;
         self.selected = path;
         cx.notify();
     }
+
+    pub(crate) fn reveal(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.select(None, cx);
+        self.advance_reveal(path, None, cx);
+    }
+
+    /// Follow only directories present in the filtered tree. The row index
+    /// becomes meaningful once the listing that contains the file arrives.
+    fn advance_reveal(&mut self, path: PathBuf, listed: Option<&Path>, cx: &mut Context<Self>) {
+        let mut parent = self.tree.root();
+        for (index, row) in self.tree.rows().iter().enumerate() {
+            if row.entry.kind == EntryKind::File {
+                if row.entry.path == path {
+                    self.select(Some(path), cx);
+                    self.scroll_to_row(index);
+                    return;
+                }
+            } else if row.entry.path != path && path.starts_with(&row.entry.path) {
+                if !row.expanded {
+                    let directory = row.entry.path.clone();
+                    self.toggle_directory(&directory, cx);
+                    self.pending_reveal = Some(PendingReveal { path, directory });
+                    return;
+                }
+                parent = &row.entry.path;
+            }
+        }
+
+        // A cached listing may predate the file. Refresh the deepest known
+        // parent once, then report missing or filtered entries without retrying.
+        if listed == Some(parent) {
+            cx.emit(FileTreeEvent::RevealFailed(path));
+            return;
+        }
+        let directory = parent.to_owned();
+        if self.tree.is_loaded(&directory) || !self.listings.contains_key(&directory) {
+            self.list(directory.clone(), cx);
+        }
+        self.pending_reveal = Some(PendingReveal { path, directory });
+    }
+
+    fn scroll_to_row(&self, index: usize) {
+        let extra = if index >= self.creation_position().0 {
+            self.creation_rows()
+        } else {
+            0
+        };
+        self.scroll_handle
+            .scroll_to_item(index + extra, gpui::ScrollStrategy::Center);
+    }
+
     pub fn selected(&self) -> Option<PathBuf> {
         self.selected.clone()
     }
@@ -251,6 +311,7 @@ impl FileTreeView {
         changed_source: bool,
         cx: &mut Context<Self>,
     ) {
+        self.pending_reveal = None;
         let next = self
             .tree
             .rows()
@@ -344,10 +405,8 @@ impl FileTreeView {
                             (index + 1).min(last)
                         }
                     });
-                    self.selected = Some(self.tree.rows()[index].entry.path.clone());
-                    self.scroll_handle
-                        .scroll_to_item(index, gpui::ScrollStrategy::Center);
-                    cx.notify();
+                    self.select(Some(self.tree.rows()[index].entry.path.clone()), cx);
+                    self.scroll_to_row(index);
                 }
                 _ => return,
             }
@@ -421,6 +480,12 @@ impl FileTreeView {
                     if first || this.pending_expansions {
                         this.list_expanded(cx);
                     }
+                    if let Some(reveal) = this.pending_reveal.take_if(|reveal| {
+                        reveal.directory == dir
+                            || removed.iter().any(|p| reveal.path.starts_with(p))
+                    }) {
+                        this.advance_reveal(reveal.path, Some(&dir), cx);
+                    }
                     cx.notify();
                 })
                 .ok();
@@ -429,29 +494,30 @@ impl FileTreeView {
         self.listings.insert(dir, task);
     }
 
+    fn toggle_directory(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.tree.toggle(path);
+        // Collapsed directories are not watched. Refresh all newly
+        // visible listings, including previously expanded descendants.
+        for dir in self.tree.visible_directories().to_vec() {
+            if dir.starts_with(path) {
+                self.list(dir, cx);
+            }
+        }
+    }
+
     fn click(&mut self, index: usize, click_count: usize, cx: &mut Context<Self>) {
         let Some(row) = self.tree.rows().get(index) else {
             return;
         };
         let entry = row.entry.clone();
-        self.selected = Some(entry.path.clone());
+        self.select(Some(entry.path.clone()), cx);
         match entry.kind {
-            EntryKind::Dir => {
-                self.tree.toggle(&entry.path);
-                // Collapsed directories are not watched. Refresh all newly
-                // visible listings, including previously expanded descendants.
-                for dir in self.tree.visible_directories().to_vec() {
-                    if dir.starts_with(&entry.path) {
-                        self.list(dir, cx);
-                    }
-                }
-            }
+            EntryKind::Dir => self.toggle_directory(&entry.path, cx),
             EntryKind::File => cx.emit(FileTreeEvent::Open {
                 path: entry.path.clone(),
                 preview: click_count < 2,
             }),
         }
-        cx.notify();
     }
 }
 
@@ -493,7 +559,7 @@ impl Render for FileTreeView {
                     this.focus.focus(window);
                     this.select(None, cx);
                     cx.emit(FileTreeEvent::ContextMenu {
-                        path: None,
+                        entry: None,
                         position: event.position,
                     });
                 }),
@@ -543,7 +609,7 @@ impl Render for FileTreeView {
                                 let entry = &row.entry;
                                 let selected = this.selected.as_ref() == Some(&entry.path);
                                 let name: SharedString = entry.name.clone().into();
-                                let menu_path = entry.path.clone();
+                                let menu_entry = entry.clone();
                                 let icon = icon_theme
                                     .as_ref()
                                     .and_then(|theme| {
@@ -573,6 +639,7 @@ impl Render for FileTreeView {
                                 Some(
                                     div()
                                         .id(index)
+                                        .debug_selector(move || format!("file-tree-row-{index}"))
                                         .h(px(ROW_HEIGHT))
                                         .pl(px(8. + INDENT * row.depth as f32))
                                         .pr_2()
@@ -659,9 +726,9 @@ impl Render for FileTreeView {
                                                     cx.stop_propagation();
                                                     window.prevent_default();
                                                     this.focus.focus(window);
-                                                    this.select(Some(menu_path.clone()), cx);
+                                                    this.select(Some(menu_entry.path.clone()), cx);
                                                     cx.emit(FileTreeEvent::ContextMenu {
-                                                        path: Some(menu_path.clone()),
+                                                        entry: Some(menu_entry.clone()),
                                                         position: event.position,
                                                     });
                                                 },

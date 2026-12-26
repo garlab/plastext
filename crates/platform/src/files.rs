@@ -98,6 +98,26 @@ pub fn trash(path: &Path) -> io::Result<PathBuf> {
     native::trash(path)
 }
 
+/// Open the directory in Finder, including when macOS treats it as a package.
+#[cfg(target_os = "macos")]
+pub fn open_folder_in_finder(path: &Path) -> bool {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::NSString;
+
+    autoreleasepool(|_| {
+        let Ok(path) = std::path::absolute(path) else {
+            return false;
+        };
+        let Some(path) = path.to_str() else {
+            return false;
+        };
+        // A nil selection tells Finder to open the supplied directory itself.
+        NSWorkspace::sharedWorkspace()
+            .selectFile_inFileViewerRootedAtPath(None, &NSString::from_str(path))
+    })
+}
+
 #[cfg(target_os = "macos")]
 mod native {
     use super::*;

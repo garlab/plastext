@@ -1,6 +1,7 @@
 use super::*;
 use crate::file_tree::FileAction;
 use gpui::{ClipboardItem, KeyDownEvent, anchored};
+use plastext_project::{DirEntry, EntryKind};
 
 pub(super) struct FileMenu {
     path: PathBuf,
@@ -8,7 +9,7 @@ pub(super) struct FileMenu {
     focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
     selected: Option<usize>,
-    background: bool,
+    kind: Option<EntryKind>,
 }
 
 #[derive(Clone, Copy)]
@@ -20,34 +21,49 @@ enum CopyPath {
 enum Command {
     File(FileAction),
     Path(CopyPath),
+    OpenFolder,
+    RevealFile,
     CreateFile,
     CreateFolder,
     PasteInto,
 }
-const ITEMS: [(Command, &str, &str); 9] = [
-    (Command::File(FileAction::Duplicate), "Duplicate", ""),
-    (Command::File(FileAction::Copy), "Copy", "⌘C"),
-    (Command::File(FileAction::Cut), "Cut", "⌘X"),
-    (Command::File(FileAction::Paste), "Paste", "⌘V"),
-    (Command::File(FileAction::Rename), "Rename…", "F2"),
-    (Command::File(FileAction::Move), "Move…", ""),
-    (Command::File(FileAction::Trash), "Delete", "⌘⌫"),
-    (Command::Path(CopyPath::Absolute), "Copy Path", ""),
-    (Command::Path(CopyPath::Relative), "Copy Relative Path", ""),
-];
+const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(target_os = "windows") {
+    "Show in File Explorer"
+} else {
+    "Show in File Manager"
+};
+type MenuItem = (Command, &'static str, &'static str);
+const fn entry_items(show: Command) -> [MenuItem; 10] {
+    [
+        (Command::File(FileAction::Duplicate), "Duplicate", ""),
+        (Command::File(FileAction::Copy), "Copy", "⌘C"),
+        (Command::File(FileAction::Cut), "Cut", "⌘X"),
+        (Command::File(FileAction::Paste), "Paste", "⌘V"),
+        (Command::File(FileAction::Rename), "Rename…", "F2"),
+        (Command::File(FileAction::Move), "Move…", ""),
+        (Command::File(FileAction::Trash), "Delete", "⌘⌫"),
+        (show, REVEAL_LABEL, ""),
+        (Command::Path(CopyPath::Absolute), "Copy Path", ""),
+        (Command::Path(CopyPath::Relative), "Copy Relative Path", ""),
+    ]
+}
 
-const BACKGROUND_ITEMS: [(Command, &str, &str); 3] = [
+const FOLDER_ITEMS: [MenuItem; 10] = entry_items(Command::OpenFolder);
+const FILE_ITEMS: [MenuItem; 10] = entry_items(Command::RevealFile);
+const BACKGROUND_ITEMS: [MenuItem; 3] = [
     (Command::CreateFile, "New File", "⌘N"),
     (Command::CreateFolder, "New Folder", ""),
     (Command::PasteInto, "Paste File", "⌘V"),
 ];
 
 impl FileMenu {
-    fn items(&self) -> &'static [(Command, &'static str, &'static str)] {
-        if self.background {
-            &BACKGROUND_ITEMS
-        } else {
-            &ITEMS
+    fn items(&self) -> &'static [MenuItem] {
+        match self.kind {
+            Some(EntryKind::Dir) => &FOLDER_ITEMS,
+            Some(EntryKind::File) => &FILE_ITEMS,
+            None => &BACKGROUND_ITEMS,
         }
     }
 }
@@ -67,13 +83,15 @@ impl CopyPath {
 impl Workspace {
     pub(super) fn open_file_menu(
         &mut self,
-        path: Option<PathBuf>,
+        entry: Option<&DirEntry>,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let background = path.is_none();
-        let Some(path) = path.or_else(|| self.root.clone()) else {
+        let Some(path) = entry
+            .map(|entry| entry.path.clone())
+            .or_else(|| self.root.clone())
+        else {
             return;
         };
         self.dismiss_tab_menu(window, cx);
@@ -87,7 +105,7 @@ impl Workspace {
             focus,
             previous_focus,
             selected: None,
-            background,
+            kind: entry.map(|entry| entry.kind),
         });
         cx.notify();
     }
@@ -105,7 +123,7 @@ impl Workspace {
 
     fn file_menu_enabled(&self, command: Command, cx: &App) -> bool {
         match command {
-            Command::Path(_) => true,
+            Command::Path(_) | Command::OpenFolder | Command::RevealFile => true,
             Command::File(FileAction::Paste) | Command::PasteInto => {
                 !self.file_busy && !self.close_prompt && Self::can_paste_file(cx)
             }
@@ -120,6 +138,8 @@ impl Workspace {
         let path = menu.path.clone();
         self.dismiss_file_menu(window, cx);
         match command {
+            Command::OpenFolder => Self::open_folder_in_file_manager(path, cx),
+            Command::RevealFile => cx.reveal_path(&path),
             Command::Path(action) => cx.write_to_clipboard(ClipboardItem::new_string(
                 action.text(&path, self.root.as_deref()),
             )),
@@ -128,6 +148,29 @@ impl Workspace {
             Command::CreateFolder => self.new_tree_item(Some(path), true, window, cx),
             Command::PasteInto => self.paste_file_into(path, window, cx),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_folder_in_file_manager(path: PathBuf, cx: &mut Context<Self>) {
+        let open = cx.background_executor().spawn(async move {
+            let opened = plastext_platform::files::open_folder_in_finder(&path);
+            (opened, path)
+        });
+        cx.spawn(async move |this, cx| {
+            let (opened, path) = open.await;
+            if !opened {
+                this.update(cx, |this, cx| {
+                    this.show_notice(format!("Couldn't open {} in Finder.", path.display()), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn open_folder_in_file_manager(path: PathBuf, cx: &mut Context<Self>) {
+        cx.open_with_system(&path);
     }
 
     fn file_menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -140,7 +183,7 @@ impl Workspace {
         let Some(menu) = &self.file_menu else { return };
         let items = menu.items();
         if event.keystroke.modifiers.platform {
-            if menu.background {
+            if menu.kind.is_none() {
                 if event.keystroke.key == "v" {
                     self.file_menu_command(Command::PasteInto, window, cx);
                 }
@@ -153,7 +196,7 @@ impl Workspace {
                 "backspace" => 6,
                 _ => return,
             };
-            self.file_menu_command(ITEMS[index].0, window, cx);
+            self.file_menu_command(items[index].0, window, cx);
             return;
         }
         match event.keystroke.key.as_str() {
@@ -195,7 +238,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let menu = self.file_menu.as_ref()?;
         let selected = menu.selected;
-        let background = menu.background;
+        let background = menu.kind.is_none();
         Some(
             anchored()
                 .position(menu.position)
@@ -261,6 +304,56 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn native_menu_opens_the_exact_nested_folder_but_selects_files(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("project/papers/Café notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("draft.md");
+        std::fs::write(&file, "").unwrap();
+        cx.update(crate::init);
+        let window = cx
+            .add_window(|w, cx| Workspace::new(Some(dir.path().to_owned()), Arc::default(), w, cx));
+        cx.run_until_parked();
+        for selector in ["file-tree-row-0", "file-tree-row-1", "file-tree-row-2"] {
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            let row = visual.debug_bounds(selector).unwrap();
+            visual.simulate_click(row.center(), Default::default());
+            visual.run_until_parked();
+        }
+        for (selector, path) in [("file-tree-row-2", &folder), ("file-tree-row-3", &file)] {
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            let row = visual.debug_bounds(selector).unwrap();
+            visual.simulate_event(MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Right,
+                click_count: 1,
+                ..Default::default()
+            });
+            visual.run_until_parked();
+            window
+                .update(cx, |ws, w, cx| {
+                    let menu = ws.file_menu.as_ref().unwrap();
+                    let &(command, _, _) = menu
+                        .items()
+                        .iter()
+                        .find(|(_, label, _)| *label == REVEAL_LABEL)
+                        .unwrap();
+                    assert!(ws.file_menu_enabled(command, cx));
+                    assert_eq!(&menu.path, path);
+                    if path == &folder {
+                        assert!(matches!(command, Command::OpenFolder));
+                    } else {
+                        assert!(matches!(command, Command::RevealFile));
+                    }
+                    ws.dismiss_file_menu(w, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+        }
+        window.update(cx, |_, w, _| w.remove_window()).unwrap();
+    }
 
     #[test]
     fn copy_paths_preserve_spaces_unicode_and_project_relative_directories() {

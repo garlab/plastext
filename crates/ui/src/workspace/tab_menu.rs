@@ -17,11 +17,17 @@ enum CloseTabs {
     Left,
     Saved,
 }
-const ITEMS: [(CloseTabs, &str); 4] = [
-    (CloseTabs::Others, "Close Others"),
-    (CloseTabs::Right, "Close Right"),
-    (CloseTabs::Left, "Close Left"),
-    (CloseTabs::Saved, "Close Saved Files"),
+#[derive(Clone, Copy)]
+enum Command {
+    ShowInFiles,
+    Close(CloseTabs),
+}
+const ITEMS: [(Command, &str); 5] = [
+    (Command::ShowInFiles, "Show in Files Pane"),
+    (Command::Close(CloseTabs::Others), "Close Others"),
+    (Command::Close(CloseTabs::Right), "Close Right"),
+    (Command::Close(CloseTabs::Left), "Close Left"),
+    (Command::Close(CloseTabs::Saved), "Close Saved Files"),
 ];
 
 struct ClosePlan {
@@ -98,20 +104,37 @@ impl Workspace {
         }
     }
 
-    fn tab_menu_options(&self, cx: &App) -> Option<[bool; 4]> {
+    fn can_show_in_files(&self, tab: &Tab, cx: &App) -> bool {
+        self.root.as_ref().is_some_and(|root| {
+            tab.path.strip_prefix(root).is_ok_and(|relative| {
+                relative.file_name().is_some()
+                    && relative
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+            })
+        }) && !tab
+            .view
+            .editing_document(cx)
+            .is_some_and(|doc| doc.read(cx).is_untitled())
+    }
+
+    fn tab_menu_options(&self, cx: &App) -> Option<[bool; ITEMS.len()]> {
         let menu = self.tab_menu.as_ref()?;
         let pane = self.panes.get(&menu.pane)?;
         let index = pane.tabs.iter().position(|tab| tab.path == menu.path)?;
-        Some(ITEMS.map(|(action, _)| {
-            action
-                .plan(pane.tabs.len(), index, pane.active, |index| {
-                    saved(&pane.tabs[index], cx)
-                })
-                .is_some_and(|plan| !plan.close.is_empty())
+        Some(ITEMS.map(|(command, _)| {
+            match command {
+                Command::ShowInFiles => self.can_show_in_files(&pane.tabs[index], cx),
+                Command::Close(action) => action
+                    .plan(pane.tabs.len(), index, pane.active, |index| {
+                        saved(&pane.tabs[index], cx)
+                    })
+                    .is_some_and(|plan| !plan.close.is_empty()),
+            }
         }))
     }
 
-    fn close_tab_group(&mut self, action: CloseTabs, window: &mut Window, cx: &mut Context<Self>) {
+    fn tab_menu_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.tab_menu.as_ref() else {
             return;
         };
@@ -125,6 +148,18 @@ impl Workspace {
         };
         let Some(index) = pane.tabs.iter().position(|tab| tab.path == path) else {
             return;
+        };
+        let action = match command {
+            Command::ShowInFiles => {
+                if self.can_show_in_files(&pane.tabs[index], cx) {
+                    self.show_files(&ShowFiles, window, cx);
+                    if let Some(tree) = &self.tree {
+                        tree.update(cx, |tree, cx| tree.reveal(path, cx));
+                    }
+                }
+                return;
+            }
+            Command::Close(action) => action,
         };
         let Some(plan) = action.plan(pane.tabs.len(), index, pane.active, |index| {
             saved(&pane.tabs[index], cx)
@@ -162,7 +197,7 @@ impl Workspace {
                         .tab_menu_options(cx)
                         .is_some_and(|enabled| enabled[index])
                 {
-                    self.close_tab_group(ITEMS[index].0, window, cx);
+                    self.tab_menu_command(ITEMS[index].0, window, cx);
                 }
             }
             "up" | "down" => {
@@ -234,6 +269,9 @@ impl Workspace {
                                         .px_3()
                                         .py_1()
                                         .rounded_sm()
+                                        .when(index == 1, |item| {
+                                            item.mt_1().border_t_1().border_color(theme.border)
+                                        })
                                         .child(label)
                                         .when(!enabled[index], |item| {
                                             item.text_color(theme.text_muted).opacity(0.5)
@@ -247,7 +285,7 @@ impl Workspace {
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
                                                         cx.stop_propagation();
-                                                        this.close_tab_group(action, window, cx);
+                                                        this.tab_menu_command(action, window, cx);
                                                     },
                                                 ))
                                         })
@@ -263,6 +301,117 @@ impl Workspace {
 mod tests {
     use super::*;
     use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    fn show_in_files_reveals_the_clicked_tab_from_search_and_focuses_its_row(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder = root.join("src/Café notes/deep");
+        std::fs::create_dir_all(&folder).unwrap();
+        for n in 0..60 {
+            std::fs::write(folder.join(format!("{n:02}.txt")), "").unwrap();
+        }
+        let target = folder.join("z.txt");
+        let active = root.join("active.txt");
+        cx.update(crate::init);
+        let window =
+            cx.add_window(|w, cx| Workspace::new(Some(root.to_owned()), Arc::default(), w, cx));
+        for path in [&target, &active] {
+            std::fs::write(path, "saved").unwrap();
+            window
+                .update(cx, |ws, w, cx| ws.open_file(path.clone(), None, w, cx))
+                .unwrap();
+            cx.run_until_parked();
+        }
+        cx.simulate_keystrokes(window.into(), "cmd-shift-f");
+        assert!(
+            window
+                .read_with(cx, |ws, _| ws.sidebar == Sidebar::Search)
+                .unwrap()
+        );
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(gpui::size(px(1000.), px(520.)));
+        let tab = visual.debug_bounds("tab-0-0").unwrap();
+        visual.simulate_event(MouseDownEvent {
+            position: tab.center(),
+            button: MouseButton::Right,
+            click_count: 1,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        let item = visual.debug_bounds("tab-menu-item-0").unwrap();
+        visual.simulate_click(item.center(), Default::default());
+        visual.run_until_parked();
+        let row = visual
+            .debug_bounds("file-tree-row-63")
+            .expect("off-screen file should have scrolled into view");
+        assert!(row.top() > px(TAB_BAR_HEIGHT) && row.bottom() <= px(520.));
+        window
+            .update(cx, |ws, w, cx| {
+                assert!(ws.sidebar == Sidebar::Files);
+                assert!(ws.tab_menu.is_none());
+                let tree = ws.tree.as_ref().unwrap();
+                assert_eq!(tree.read(cx).selected(), Some(target));
+                assert!(tree.focus_handle(cx).is_focused(w));
+                assert_eq!(tree.read(cx).watched_directories().len(), 4);
+                assert_eq!(ws.panes[&0].tabs.len(), 2);
+                assert_eq!(ws.panes[&0].active_tab().unwrap().path, active);
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "up");
+        window
+            .update(cx, |ws, w, cx| {
+                assert_eq!(
+                    ws.tree.as_ref().unwrap().read(cx).selected(),
+                    Some(folder.join("59.txt"))
+                );
+                w.remove_window();
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn show_in_files_skips_drafts_and_external_tabs_and_reports_hidden_files(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let hidden = root.join(".git/hidden.txt");
+        let outside = dir.path().join("outside.txt");
+        cx.update(crate::init);
+        let window =
+            cx.add_window(|w, cx| Workspace::new(Some(root.clone()), Arc::default(), w, cx));
+        for path in [hidden, outside] {
+            std::fs::write(&path, "saved").unwrap();
+            window
+                .update(cx, |ws, w, cx| ws.open_file(path, None, w, cx))
+                .unwrap();
+            cx.run_until_parked();
+        }
+        cx.simulate_keystrokes(window.into(), "cmd-n");
+        window
+            .update(cx, |ws, w, cx| {
+                for index in [2, 1, 0] {
+                    ws.open_tab_menu(0, index, gpui::point(px(300.), px(50.)), w, cx);
+                    assert_eq!(ws.tab_menu_options(cx).unwrap()[0], index == 0);
+                }
+            })
+            .unwrap();
+        cx.simulate_keystrokes(window.into(), "down enter");
+        cx.run_until_parked();
+        window
+            .update(cx, |ws, w, cx| {
+                let tree = ws.tree.as_ref().unwrap().read(cx);
+                assert!(tree.selected().is_none());
+                assert_eq!(tree.watched_directories(), [root]);
+                assert!(ws.notice.as_ref().is_some_and(|n| n.contains("hidden.txt")));
+                w.remove_window();
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     fn close_saved_preserves_drafts_pending_files_and_other_panes(cx: &mut TestAppContext) {
@@ -300,7 +449,7 @@ mod tests {
         window
             .update(cx, |workspace, window, cx| {
                 workspace.open_tab_menu(0, 0, gpui::point(px(300.), px(50.)), window, cx);
-                assert!(workspace.tab_menu_options(cx).unwrap()[3]);
+                assert!(workspace.tab_menu_options(cx).unwrap()[4]);
                 let document = workspace.panes[&0].tabs[1]
                     .view
                     .editing_document(cx)
@@ -311,7 +460,7 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         let mut visual = VisualTestContext::from_window(window.into(), cx);
-        let bounds = visual.debug_bounds("tab-menu-item-3").unwrap();
+        let bounds = visual.debug_bounds("tab-menu-item-4").unwrap();
         visual.simulate_click(bounds.center(), Default::default());
         visual.run_until_parked();
         assert!(!cx.has_pending_prompt());
@@ -335,13 +484,13 @@ mod tests {
                 assert_eq!(other.tabs.len(), 1);
                 assert_eq!(other.tabs[0].path, paths[0]);
                 workspace.open_tab_menu(0, 1, gpui::point(px(300.), px(50.)), window, cx);
-                assert!(!workspace.tab_menu_options(cx).unwrap()[3]);
+                assert!(!workspace.tab_menu_options(cx).unwrap()[4]);
                 let document = workspace.panes[&0].tabs[0]
                     .view
                     .editing_document(cx)
                     .unwrap();
                 document.update(cx, |doc, cx| doc.set_file_operation_pending(false, cx));
-                assert!(workspace.tab_menu_options(cx).unwrap()[3]);
+                assert!(workspace.tab_menu_options(cx).unwrap()[4]);
             })
             .unwrap();
         cx.simulate_keystrokes(window.into(), "up enter");
@@ -349,7 +498,7 @@ mod tests {
             .update(cx, |workspace, window, cx| {
                 assert_eq!(workspace.panes[&0].tabs.len(), 2);
                 workspace.open_tab_menu(0, 0, gpui::point(px(300.), px(50.)), window, cx);
-                assert!(!workspace.tab_menu_options(cx).unwrap()[3]);
+                assert!(!workspace.tab_menu_options(cx).unwrap()[4]);
                 window.remove_window();
             })
             .unwrap();
@@ -380,7 +529,7 @@ mod tests {
                 );
                 assert_eq!(
                     workspace.tab_menu_options(cx).unwrap(),
-                    [false, false, false, true]
+                    [false, false, false, false, true]
                 );
             })
             .unwrap();
@@ -442,7 +591,10 @@ mod tests {
                 .close
                 .is_empty()
         );
-        for (action, _) in ITEMS {
+        for (command, _) in ITEMS {
+            let Command::Close(action) = command else {
+                continue;
+            };
             assert!(action.plan(1, 0, None, |_| false).unwrap().close.is_empty());
             assert!(action.plan(0, 0, None, |_| false).is_none());
             assert!(action.plan(2, 2, Some(1), |_| false).is_none());
