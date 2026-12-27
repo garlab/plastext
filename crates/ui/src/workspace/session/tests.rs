@@ -238,6 +238,48 @@ fn folder_session_close_writes_only_after_confirmation_and_never_saves_contents(
 }
 
 #[gpui::test]
+fn folder_session_clicking_a_restored_tab_keeps_the_existing_preview(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let storage = root.join("sessions.json");
+    cx.update(|cx| cx.set_global(SessionStorage(Some(storage.clone()))));
+    for name in ["a.tex", "b.tex", "c.tex"] {
+        std::fs::write(root.join(name), "\\section{Heading}\n").unwrap();
+    }
+    let saved = one_pane(vec![
+        saved_tab(root, "a.tex", ViewMode::Rendered),
+        saved_tab(root, "b.tex", ViewMode::Rendered),
+    ]);
+    let window = open(cx, root, Some(saved));
+    settle(cx);
+
+    // Open a new preview, then single-click the still-unloaded kept tab in Files.
+    for row in ["file-tree-row-2", "file-tree-row-1"] {
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        let bounds = visual.debug_bounds(row).unwrap();
+        visual.simulate_click(bounds.center(), Default::default());
+        settle(cx);
+    }
+    let expected = snapshot(cx, window);
+    let pane = &expected.panes[0];
+    assert_eq!(pane.active, Some(1));
+    assert_eq!(pane.tabs.len(), 3);
+    assert_eq!(pane.tabs[1].view.mode, ViewMode::Rendered);
+    assert_eq!(pane.tabs[2].path, root.join("c.tex"));
+    assert!(pane.tabs[2].preview);
+    expected.validate().unwrap();
+    assert!(!pane.tabs[1].preview);
+
+    window
+        .update(cx, |ws, w, cx| ws.should_close_window(w, cx))
+        .unwrap();
+    settle(cx);
+    assert!(window.read_with(cx, |_, _| ()).is_err());
+    assert_eq!(Sessions::load(&storage, root).unwrap(), Some(expected));
+}
+
+#[gpui::test]
 fn folder_session_closed_loading_tab_does_not_reappear_and_hidden_state_survives(
     cx: &mut TestAppContext,
 ) {

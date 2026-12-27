@@ -840,10 +840,14 @@ impl Workspace {
         if matches!(view, TabView::Deferred(_)) && matches!(placement, Placement::Replace(_)) {
             placement = Placement::Append;
         }
+        let mut preview = destination.kind == OpenKind::Preview;
         if let Placement::Existing(index) = placement
             && matches!(pane.tabs[index].view, TabView::Deferred(_))
             && !matches!(view, TabView::Deferred(_))
         {
+            // Loading a restored tab from Files can pin a preview, but a single
+            // click must never turn a kept tab into a second preview.
+            preview &= pane.tabs[index].preview;
             placement = Placement::Replace(index);
         }
         if let Placement::Existing(index) = placement {
@@ -948,7 +952,7 @@ impl Workspace {
             path,
             title,
             view,
-            preview: destination.kind == OpenKind::Preview,
+            preview,
             _status: status,
             _editing_status: editing_status,
             _links: links,
