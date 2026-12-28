@@ -1,4 +1,5 @@
 use std::{
+    cell::LazyCell,
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     ops::Bound::{Excluded, Unbounded},
@@ -76,7 +77,10 @@ pub fn read_dir(root: &Path, dir: &Path, options: &TreeOptions) -> io::Result<Ve
             .hidden(false)
             .build()
             .filter_map(Result::ok)
-            .map(ignore::DirEntry::into_path)
+            // All children share a parent. Skip the walk's root and keep
+            // only native file names for lookups, including non-UTF-8 names.
+            .filter(|entry| entry.depth() == 1)
+            .map(|entry| entry.file_name().to_owned())
             .collect::<HashSet<_>>()
     });
 
@@ -84,8 +88,8 @@ pub fn read_dir(root: &Path, dir: &Path, options: &TreeOptions) -> io::Result<Ve
     for entry in fs::read_dir(dir)? {
         // An entry that vanished or can't be inspected is simply left out.
         let Ok(entry) = entry else { continue };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !options.show_hidden && name.starts_with('.') {
+        let file_name = entry.file_name();
+        if !options.show_hidden && file_name.as_encoded_bytes().starts_with(b".") {
             continue;
         }
         let path = entry.path();
@@ -97,7 +101,7 @@ pub fn read_dir(root: &Path, dir: &Path, options: &TreeOptions) -> io::Result<Ve
         }
         let ignored = unignored
             .as_ref()
-            .is_some_and(|unignored| !unignored.contains(&path));
+            .is_some_and(|unignored| !unignored.contains(&file_name));
         if ignored && options.show_ignored == ShowIgnored::Hide {
             continue;
         }
@@ -113,11 +117,14 @@ pub fn read_dir(root: &Path, dir: &Path, options: &TreeOptions) -> io::Result<Ve
         };
         entries.push(DirEntry {
             path,
-            name,
+            name: file_name
+                .into_string()
+                .unwrap_or_else(|name| name.to_string_lossy().into_owned()),
             kind,
             ignored,
         });
     }
+    drop(unignored);
     entries.sort_by_cached_key(|entry| {
         (
             entry.kind != EntryKind::Dir,
@@ -208,13 +215,21 @@ impl FileTree {
     /// Returns removed/retyped paths so asynchronous consumers can retire
     /// listings and selection state below them.
     pub fn set_children(&mut self, dir: &Path, entries: Vec<DirEntry>) -> Vec<PathBuf> {
-        let current: HashMap<_, _> = entries
-            .iter()
-            .map(|entry| (&entry.path, entry.kind))
-            .collect();
+        let previous = self.children.get(dir);
+        if previous.is_some_and(|old| old.iter().map(Arc::as_ref).eq(&entries)) {
+            return Vec::new();
+        }
+        // Most initial listings have neither old rows nor saved expansions
+        // below them. Build the path lookup only if there's something to diff.
+        let current = LazyCell::new(|| {
+            entries
+                .iter()
+                .map(|entry| (&entry.path, entry.kind))
+                .collect::<HashMap<_, _>>()
+        });
         // A first listing has no previous entries to diff. Drop saved branches
         // that no longer exist or are now files, looking only below this parent.
-        if !self.children.contains_key(dir) {
+        if previous.is_none() {
             let stale: Vec<_> = self
                 .expanded
                 .range::<Path, _>((Excluded(dir), Unbounded))
@@ -228,9 +243,7 @@ impl FileTree {
                 self.expanded.remove(&path);
             }
         }
-        let removed: Vec<_> = self
-            .children
-            .get(dir)
+        let removed: Vec<_> = previous
             .into_iter()
             .flatten()
             .filter(|entry| {
@@ -352,6 +365,16 @@ mod tests {
     }
 
     #[test]
+    fn ignored_child_with_parent_name_is_still_ignored() {
+        let project = project();
+        let dir = project.path().join("z");
+        fs::write(dir.join(".ignore"), "z\n").unwrap();
+        fs::write(dir.join("z"), "").unwrap();
+        let entries = read_dir(project.path(), &dir, &TreeOptions::default()).unwrap();
+        assert!(names(&entries).contains(&("z", true)));
+    }
+
+    #[test]
     fn honors_hidden_and_ignored_options() {
         let project = project();
         let root = project.path();
@@ -422,6 +445,29 @@ mod tests {
         assert_eq!(tree.rows().len(), 8);
         assert!(!tree.toggle(&z), "z's listing is kept while collapsed");
         assert_eq!(tree.rows().len(), 10);
+    }
+
+    #[test]
+    fn unchanged_listing_keeps_rows_but_ignore_changes_refresh_them() {
+        let root = Path::new("root");
+        let mut tree = FileTree::new(root.to_owned());
+        let mut entry = DirEntry {
+            path: root.join("file"),
+            name: "file".into(),
+            kind: EntryKind::File,
+            ignored: false,
+        };
+        tree.set_children(root, vec![entry.clone()]);
+        let revision = tree.revision();
+        let original = tree.rows()[0].entry.clone();
+        assert!(tree.set_children(root, vec![entry.clone()]).is_empty());
+        assert_eq!(tree.revision(), revision);
+        assert!(Arc::ptr_eq(&original, &tree.rows()[0].entry));
+
+        entry.ignored = true;
+        assert!(tree.set_children(root, vec![entry]).is_empty());
+        assert_ne!(tree.revision(), revision);
+        assert!(tree.rows()[0].entry.ignored);
     }
 
     #[test]

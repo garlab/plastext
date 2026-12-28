@@ -43,7 +43,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         output.join("icon_512x512@2x.png"),
         assets.join("plastext.png"),
     )?;
+    fs::copy(
+        output.join("icon_256x256@2x.png"),
+        assets.join("plastext-dock.png"),
+    )?;
     fs::copy(output.with_extension("icns"), assets.join("plastext.icns"))?;
-    println!("Generated crates/app/assets/plastext.png and plastext.icns from plastext.svg");
+    println!("Generated plastext.png, plastext-dock.png and plastext.icns from plastext.svg");
     Ok(())
 }

@@ -238,18 +238,13 @@ impl RepositorySet {
 /// No descendant walk or status computation. Roots are deduplicated and ordered.
 pub fn discover(directories: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<PathBuf>, String> {
     let mut roots = BTreeSet::new();
+    let mut batch = discovery::Batch::default();
     for directory in directories {
         if cancel.load(Ordering::Relaxed) {
             return Err("Git discovery cancelled".into());
         }
-        match gix::discover(directory) {
-            Ok(repo) => {
-                if let Some(root) = repo.workdir() {
-                    roots.insert(root.to_owned());
-                }
-            }
-            Err(error) if error.is_not_found() => {}
-            Err(error) => return Err(error.to_string()),
+        if let Some(root) = batch.find(directory)? {
+            roots.insert(root);
         }
         if roots.len() > 64 {
             return Err("Git discovery exceeds the 64-repository limit".into());
@@ -281,6 +276,27 @@ impl Default for Limits {
             path_bytes: 16 * 1024 * 1024,
         }
     }
+}
+
+/// A complete cache-tree records the tree Git would write from this index.
+/// If it matches HEAD, gix can skip materializing a second index from HEAD.
+fn index_matches_head(index: &gix::index::State, head: gix::hash::ObjectId) -> bool {
+    use gix::index::entry::Flags;
+
+    !index.is_sparse()
+        && index.link().is_none()
+        && index.tree().is_some_and(|tree| {
+            tree.name.is_empty()
+                && tree.id == head
+                && tree
+                    .num_entries
+                    .is_some_and(|n| n as usize == index.entries().len())
+        })
+        && index.entries().iter().all(|entry| {
+            !entry
+                .flags
+                .intersects(Flags::STAGE_MASK | Flags::INTENT_TO_ADD)
+        })
 }
 
 /// `None` means no working-tree repository. Does not write the index/config,
@@ -339,7 +355,23 @@ pub fn status(
     watch_directories.dedup();
     let index = repo.index_or_empty().map_err(|e| e.to_string())?;
     let watch = watch::Plan::from_index(&index, &root, &[git_dir, common], &cancel)?;
-    let iter = repo
+    let head = repo
+        .head_tree_id_or_empty()
+        .map_err(|e| e.to_string())?
+        .detach();
+    let unstaged_only = index_matches_head(&index, head);
+    cancelled()?;
+    // On large checkouts, use the spare HEAD comparison worker for file
+    // stats when there are enough cores to leave the UI responsive.
+    let workers = if unstaged_only
+        && index.entries().len() >= 50_000
+        && std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() >= 6)
+    {
+        3
+    } else {
+        2
+    };
+    let status = repo
         .status(gix::progress::Discard)
         .map_err(|e| e.to_string())?
         .index(index.into())
@@ -347,10 +379,24 @@ pub fn status(
         .index_worktree_submodules(None)
         .index_worktree_rewrites(None)
         .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled)
-        .index_worktree_options_mut(|options| options.thread_limit = Some(2))
-        .should_interrupt_owned(cancel.clone())
-        .into_iter(Vec::new())
-        .map_err(|e| e.to_string())?;
+        .index_worktree_options_mut(|options| options.thread_limit = Some(workers))
+        .should_interrupt_owned(cancel.clone());
+    // Always check the working tree, even when the index has no staged changes.
+    let iter: Box<dyn Iterator<Item = gix::Result<gix::status::Item>>> = if unstaged_only {
+        Box::new(
+            status
+                .into_index_worktree_iter(Vec::new())
+                .map_err(|e| e.to_string())?
+                .map(|item| item.map(gix::status::Item::IndexWorktree)),
+        )
+    } else {
+        Box::new(
+            status
+                .head_tree(head)
+                .into_iter(Vec::new())
+                .map_err(|e| e.to_string())?,
+        )
+    };
     let mut files = HashMap::<PathBuf, FileStatus>::new();
     let mut path_bytes = 0;
     for item in iter {

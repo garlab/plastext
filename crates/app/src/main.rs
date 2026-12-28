@@ -119,13 +119,22 @@ fn main() -> ExitCode {
     };
 
     let application = Application::new().with_assets(plastext_ui::Assets);
+    let settings = application
+        .background_executor()
+        .spawn(async { Settings::load() });
+    #[cfg(target_os = "macos")]
+    {
+        // Resolve the UI font while AppKit launches so the first layout can
+        // use GPUI's font cache.
+        let fonts = application.text_system();
+        application
+            .background_executor()
+            .spawn(async move {
+                fonts.resolve_font(&gpui::TextStyle::default().font());
+            })
+            .detach();
+    }
     application.run(move |cx: &mut App| {
-        #[cfg(target_os = "macos")]
-        if let Err(error) =
-            plastext_platform::set_application_icon(include_bytes!("../assets/plastext.icns"))
-        {
-            eprintln!("plastext: {error}");
-        }
         if env::var_os("PLASTEXT_PROFILE_STARTUP").is_some() {
             cx.set_global(StartupProfile {
                 start,
@@ -154,6 +163,12 @@ fn main() -> ExitCode {
             .detach();
         }
         menus::init(cx);
+        #[cfg(target_os = "macos")]
+        if let Err(error) =
+            plastext_platform::set_application_icon(include_bytes!("../assets/plastext-dock.png"))
+        {
+            eprintln!("plastext: {error}");
+        }
         recents::init(cx);
         let session_path = if env::var_os("PLASTEXT_PROFILE_STARTUP").is_some()
             || env::var_os("PLASTEXT_PROFILE_READING").is_some()
@@ -174,7 +189,6 @@ fn main() -> ExitCode {
         })
         .detach();
 
-        let settings = cx.background_executor().spawn(async { Settings::load() });
         cx.spawn(async move |cx| {
             let (settings, notice) = match settings.await {
                 Ok(settings) => (settings, None),

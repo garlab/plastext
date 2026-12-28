@@ -42,12 +42,15 @@ keep their cache but stop watching and scanning until a file is opened again.
 Discovery does not recursively walk unopened descendants. Positive and
 negative directory probes are cached for 60 seconds, with invalidation on
 observed `.git` creation/removal. Multiple folders within one
-repository share one status scan, while sibling checkouts, nested repositories,
-expanded submodules and linked worktrees each get their own cache. The nearest
-repository determines a file's color; a clean nested repository does not
-inherit changes reported by its parent. Linked worktrees watch both their
-private Git directory and the shared repository directory. Positive discovery
-results covered by healthy repository watches do not expire on a timer.
+repository share one status scan. Each discovery batch still checks every
+uncached directory for a nested checkout, then opens each distinct repository
+once per trust level to resolve its configured worktree. Sibling checkouts,
+nested repositories, expanded submodules and linked worktrees each get their
+own cache. The nearest repository determines a file's color. A clean nested
+repository does not inherit changes reported by its parent. Linked worktrees
+watch both their private Git directory and the shared repository directory.
+Positive discovery results covered by healthy repository watches do not
+expire on a timer.
 
 ## Refresh cost
 
@@ -56,9 +59,17 @@ not need to be installed to run the application. Discovery, index loading,
 status computation and snapshot comparison run off the UI thread. Rendering
 only looks up cached status for visible tree rows and open tabs. Changed paths,
 compact path fingerprints and a bounded set of directories from Git's index
-are retained between scans; the full index is released. Temporary index memory still scales with
-the tracked-file count. Files that need content comparison incur background
-I/O and hashing; native content conversions can also need temporary buffers.
+are retained between scans. The full index is released. When Git's cache-tree
+covers the whole index and matches HEAD, status skips building a second index
+from HEAD. A missing, invalid or different cache-tree, sparse or split index,
+conflict or intent-to-add entry uses the full comparison. Both paths check the
+working tree. File checks normally use up to two workers. When the HEAD
+comparison can be skipped, a checkout with at least 50,000 index entries can
+use a third worker on machines with six or more logical CPUs.
+
+Temporary index memory still scales with the tracked-file count. Files that need
+content comparison incur background I/O and hashing. Native content conversions
+can also need temporary buffers.
 
 Filesystem events are the primary update trigger. They are coalesced by
 repository before reaching the UI, then batched for 300 ms. Only affected

@@ -1,0 +1,239 @@
+{
+  "schema": 2,
+  "artifact": "summary",
+  "benchmark": "Plastext launch and idle memory",
+  "date_utc": "2026-12-28",
+  "complete": true,
+  "machine": {
+    "cpu": "Apple M2 Pro",
+    "ram_gib": 16,
+    "macos": "27.2.1"
+  },
+  "build": {
+    "package": "plastext-app",
+    "commit": "fc8870c063ea28b4e4ba81bc94cd9ee392e83231",
+    "rustc": "1.99.0",
+    "profile": "release",
+    "locked": true,
+    "default_features": true,
+    "local_overrides": {
+      "katex-rs": "081c4ab",
+      "latex-reader": "34faca7",
+      "document-graphics": "913ccd8"
+    },
+    "probe": "Isolated source copy with normal session reads and the standard startup marker. Kept running after that marker to check tree, tabs, Git and memory."
+  },
+  "method": {
+    "design": "Ten pairs of fresh processes with warm caches, alternating case order. One warm-up per case excluded. Default foreground window, private sockets, temporary configuration. The harness sent no user input.",
+    "launch_ms": "Wall time from spawning the app executable to receipt of the first-frame marker. Includes process creation. The marker can be up to one display refresh late.",
+    "main_to_frame_ms": "Built-in timer from inside main to the first-frame marker.",
+    "tree_and_tabs_ms": "First check after the frame with directory listings and tabs loaded, including the active Markdown preview when applicable. The probe requested checks at 10 ms intervals.",
+    "initial_ready_ms": "Both tree and tabs ready and the first Git status snapshot available. All milestones except main_to_frame_ms use the external clock.",
+    "idle": "Three seconds without input from initial readiness. Background activity is included. Also sampled three seconds from the first frame.",
+    "memory": "Current process RSS and physical footprint via macOS proc_pid_rusage in MiB. RSS verified with ps. No child processes were present at the idle readings.",
+    "large_case": "The math checkout was available in place of math-works. A session restored the expanded folders. Six explicit file arguments loaded all files into one pane."
+  },
+  "post_watch_check": {
+    "complete": false,
+    "planned_pairs": 10,
+    "warmups_per_case": 1,
+    "method": "Separate repeat. The idle interval began on completion of the Git status refresh triggered by file watcher registration. Only successful observations are shown, separately from the primary series.",
+    "completion": "Three small and two large readings. One small attempt had no first-frame marker and one large attempt had no follow-up Git marker within 25 seconds. The small retry completed. Further foreground launches stopped during active use."
+  },
+  "cases": {
+    "small": {
+      "fixture": {
+        "project": "plastext",
+        "commit": "fc8870c063ea28b4e4ba81bc94cd9ee392e83231",
+        "tracked_files": 452,
+        "tabs": 0,
+        "sidebar_rows": 16,
+        "expanded_directories": []
+      },
+      "sample_count": 10,
+      "metrics": {
+        "launch_ms": {
+          "median": 251.64,
+          "min": 236.501,
+          "max": 280.51
+        },
+        "tree_and_tabs_ms": {
+          "median": 256.806,
+          "min": 244.187,
+          "max": 288.571
+        },
+        "main_to_frame_ms": {
+          "median": 227.75,
+          "min": 214.2,
+          "max": 253.7
+        },
+        "initial_ready_ms": {
+          "median": 256.806,
+          "min": 244.187,
+          "max": 288.571
+        },
+        "idle_rss_mib": {
+          "median": 112.4219,
+          "min": 112.2188,
+          "max": 112.6562
+        },
+        "idle_footprint_mib": {
+          "median": 162.1494,
+          "min": 161.9854,
+          "max": 164.1416
+        },
+        "frame_plus_3s_rss_mib": {
+          "median": 112.4219,
+          "min": 112.2188,
+          "max": 112.6562
+        },
+        "frame_plus_3s_footprint_mib": {
+          "median": 162.1494,
+          "min": 161.9854,
+          "max": 164.1416
+        },
+        "idle_interval_ms": {
+          "median": 3000.851,
+          "min": 3000.329,
+          "max": 3001.419
+        },
+        "frame_plus_3s_interval_ms": {
+          "median": 3003.6195,
+          "min": 3000.194,
+          "max": 3005.142
+        }
+      },
+      "post_watch_check": {
+        "sample_count": 3,
+        "metrics": {
+          "watch_check_ms": {
+            "median": 1610.21,
+            "min": 1606.862,
+            "max": 1624.008
+          },
+          "idle_rss_mib": {
+            "median": 112.8594,
+            "min": 112.4375,
+            "max": 113.9531
+          },
+          "idle_footprint_mib": {
+            "median": 178.4697,
+            "min": 162.1729,
+            "max": 178.9854
+          },
+          "idle_interval_ms": {
+            "median": 3001.432,
+            "min": 3000.941,
+            "max": 3001.964
+          }
+        }
+      }
+    },
+    "large": {
+      "fixture": {
+        "project": "math",
+        "commit": "d8a83e95f2784780115951f4e26343f0de305676",
+        "tracked_files": 226409,
+        "tabs": 6,
+        "sidebar_rows": 11843,
+        "expanded_directories": [
+          "lean",
+          "lean/ComparatorChallenges",
+          "lean/OAI",
+          "lean/OAI/Hierarchy",
+          "lean/docs",
+          "preprints",
+          "reasoning_traces"
+        ],
+        "files_bytes": {
+          "lean/OAI.lean": 45471,
+          "lean/lake-manifest.json": 20227,
+          "lean/formalization.yaml": 105480,
+          "overview.tex": 333973,
+          "history.md": 12962,
+          "README.md": 4417
+        },
+        "active_tab": "README.md",
+        "mode": "rendered Markdown"
+      },
+      "sample_count": 10,
+      "metrics": {
+        "launch_ms": {
+          "median": 226.21,
+          "min": 213.646,
+          "max": 235.418
+        },
+        "tree_and_tabs_ms": {
+          "median": 250.601,
+          "min": 245.426,
+          "max": 283.579
+        },
+        "main_to_frame_ms": {
+          "median": 216.1,
+          "min": 203.7,
+          "max": 225.3
+        },
+        "initial_ready_ms": {
+          "median": 800.657,
+          "min": 591.322,
+          "max": 1439.644
+        },
+        "idle_rss_mib": {
+          "median": 255.6016,
+          "min": 216.5,
+          "max": 261.5938
+        },
+        "idle_footprint_mib": {
+          "median": 312.3918,
+          "min": 262.6573,
+          "max": 318.3449
+        },
+        "frame_plus_3s_rss_mib": {
+          "median": 217.8984,
+          "min": 216.5,
+          "max": 255.0938
+        },
+        "frame_plus_3s_footprint_mib": {
+          "median": 264.1105,
+          "min": 263.3137,
+          "max": 311.8605
+        },
+        "idle_interval_ms": {
+          "median": 3004.9825,
+          "min": 3001.357,
+          "max": 3005.151
+        },
+        "frame_plus_3s_interval_ms": {
+          "median": 3004.246,
+          "min": 3000.247,
+          "max": 3005.111
+        }
+      },
+      "post_watch_check": {
+        "sample_count": 2,
+        "metrics": {
+          "watch_check_ms": {
+            "median": 5094.2525,
+            "min": 3821.956,
+            "max": 6366.549
+          },
+          "idle_rss_mib": {
+            "median": 253.5156,
+            "min": 252.7188,
+            "max": 254.3125
+          },
+          "idle_footprint_mib": {
+            "median": 306.9777,
+            "min": 299.0011,
+            "max": 314.9543
+          },
+          "idle_interval_ms": {
+            "median": 3004.481,
+            "min": 3003.928,
+            "max": 3005.034
+          }
+        }
+      }
+    }
+  }
+}

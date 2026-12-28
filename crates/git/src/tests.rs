@@ -47,6 +47,37 @@ fn decoration(snapshot: &Snapshot, path: &Path) -> Option<Decoration> {
 }
 
 #[test]
+fn cache_tree_skips_only_the_staged_comparison_when_it_matches_head() {
+    let dir = repo();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("tracked");
+    fs::write(&file, "initial\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "initial"]);
+    git(&root, &["write-tree"]);
+    let matches_head = || {
+        let repo = gix::discover(&root).unwrap();
+        let index = repo.index_or_empty().unwrap();
+        let head = repo.head_tree_id_or_empty().unwrap().detach();
+        index_matches_head(&index, head)
+    };
+
+    fs::write(&file, "unstaged change\n").unwrap();
+    assert!(matches_head());
+    assert_eq!(decoration(&scan(&root), &file), Some(Decoration::Modified));
+
+    git(&root, &["add", "tracked"]);
+    assert!(!matches_head());
+    assert_eq!(decoration(&scan(&root), &file), Some(Decoration::Staged));
+
+    // A valid tree with the same entry count can still differ from HEAD.
+    git(&root, &["write-tree"]);
+    fs::write(&file, "another edit\n").unwrap();
+    assert!(!matches_head());
+    assert_eq!(decoration(&scan(&root), &file), Some(Decoration::Mixed));
+}
+
+#[test]
 fn staged_modified_mixed_and_clean_follow_index_and_head_without_writes() {
     let dir = repo();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -149,6 +180,17 @@ fn linked_worktree_discovery_and_conflicts() {
         &["worktree", "add", "-qb", "other", work.to_str().unwrap()],
     );
     fs::create_dir(work.join("sub")).unwrap();
+    let paths = [root.clone(), work.clone(), work.join("sub")];
+    let mut cache = DiscoveryCache::default();
+    cache.refresh(&paths, Instant::now(), &AtomicBool::new(false));
+    assert_eq!(
+        cache.cached(&paths[..1]).unwrap(),
+        std::slice::from_ref(&root)
+    );
+    assert_eq!(
+        cache.cached(&paths[1..]).unwrap(),
+        std::slice::from_ref(&work)
+    );
     fs::write(work.join("file"), "other\n").unwrap();
     git(&work, &["add", "."]);
     let snapshot = scan(&work.join("sub"));

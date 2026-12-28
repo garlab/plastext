@@ -8,6 +8,31 @@ use std::{
 const TTL: Duration = Duration::from_secs(60);
 const MAX_DIRECTORIES: usize = 4096;
 
+/// Probe every directory for nested repos, but open each checkout only once
+/// per batch. Keep linked worktrees and distinct trust levels separate.
+#[derive(Default)]
+pub(super) struct Batch {
+    roots: HashMap<(gix::discover::repository::Path, gix::sec::Trust), Option<PathBuf>>,
+}
+
+impl Batch {
+    pub(super) fn find(&mut self, directory: &Path) -> Result<Option<PathBuf>, String> {
+        let result = gix::discover::upwards(directory).and_then(|key| {
+            if let Some(root) = self.roots.get(&key) {
+                return Ok(root.clone());
+            }
+            // Let gix apply the usual configuration and worktree overrides.
+            let root = gix::discover(directory)?.workdir().map(Path::to_owned);
+            self.roots.insert(key, root.clone());
+            Ok(root)
+        });
+        match result {
+            Err(error) if error.is_not_found() => Ok(None),
+            result => result.map_err(|error| error.to_string()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct DiscoveryCache {
     entries: HashMap<PathBuf, Entry>,
@@ -46,6 +71,7 @@ impl DiscoveryCache {
     /// Cache both positive and negative discovery, never recurse into children.
     /// Call on a worker when needs_refresh() is true; cached() is I/O-free.
     pub fn refresh(&mut self, directories: &[PathBuf], now: Instant, cancel: &AtomicBool) {
+        let mut batch = Batch::default();
         for directory in directories.iter().take(MAX_DIRECTORIES) {
             if cancel.load(Ordering::Relaxed) {
                 break;
@@ -53,11 +79,7 @@ impl DiscoveryCache {
             if !self.needs_refresh(std::slice::from_ref(directory), now) {
                 continue;
             }
-            let result = match gix::discover(directory) {
-                Ok(repo) => Ok(repo.workdir().map(Path::to_owned)),
-                Err(error) if error.is_not_found() => Ok(None),
-                Err(error) => Err(error.to_string()),
-            };
+            let result = batch.find(directory);
             if self.entries.len() >= MAX_DIRECTORIES && !self.entries.contains_key(directory) {
                 let oldest = self
                     .entries
