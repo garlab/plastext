@@ -31,6 +31,13 @@ window close or Quit. Cancelling keeps the window open and does not write a
 session. Document contents and unsaved edits are never stored here. All folder
 windows are saved together when quitting.
 
+If a layout cannot be saved, the warning identifies the problem and shows the
+location of the saved layouts file. **Cancel** keeps the window open. **Close
+Without Saving Layout** or **Quit Without Saving Layouts** leaves the previously
+saved layouts intact. New edits made during the write or while answering the
+warning prevent the close. A layout warning never authorizes discarding new
+document edits.
+
 There are no timers or writes triggered by scrolling, typing or resizing.
 Session reads and atomic replacements run on a background worker. An unchanged
 snapshot does not rewrite the file. Only metadata is retained, in

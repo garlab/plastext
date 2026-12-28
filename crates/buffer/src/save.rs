@@ -174,6 +174,36 @@ pub struct SaveReceipt {
     pub in_place: bool,
 }
 
+/// Export the original bytes from a failed save. Never overwrite a destination
+/// or consume the backup, even if the user chooses the original file.
+pub fn export_recovery_copy(
+    source: &Path,
+    destination: &Path,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    let mut input = platform::open(source, false)?;
+    let before = platform::stamp(&input)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(".plastext-save-")
+        .tempfile_in(destination.parent().unwrap_or(Path::new(".")))?;
+    copy_exact(
+        &mut input,
+        staged.as_file_mut(),
+        before.len,
+        cancel,
+        |_, _| {},
+    )?;
+    staged.as_file().sync_all()?;
+    if before != platform::stamp(&input)?
+        || before != platform::stamp(&platform::open(source, false)?)?
+    {
+        return Err(io::Error::other("The recovery copy changed during export."));
+    }
+    check_cancel(cancel)?;
+    staged.persist_noclobber(destination).map_err(|e| e.error)?;
+    platform::sync_parent(destination)
+}
+
 /// Publish a new document atomically without replacing any existing entry.
 pub(crate) fn create_snapshot(
     snapshot: &TextSnapshot,

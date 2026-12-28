@@ -180,13 +180,13 @@ prepare no editing copy; text/code views prepare one when opened for editing.
   History rebases pane anchors rather than restoring historical selections.
   Native IME interaction, close dialogs and keystroke-to-pixel latency still need
   manual/performance validation.
-- External reloads, conflict choices and Save As are connected. Add recovery
-  actions, and finish content anchoring for the first preview-only reload.
+- External reloads, conflict choices, Save As and recovery-copy actions are
+  connected. Finish content anchoring for the first preview-only reload.
   New File supports inline tree creation and untitled drafts with a first-save
   path picker. Complete native Windows/
   Linux and crash/failure validation; see the [save limits](m3-saving.md).
-- Add continuous Markdown scroll synchronization, tail mode and `--wait`, then fuzz targets and
-  native typing/performance tests.
+- Markdown and TeX support synchronized scrolling and double-click-to-source.
+  Add tail mode and `--wait`, then fuzz targets and native typing tests.
 
 Preparing a large original currently costs a full copy and temporary disk space
 proportional to its size; no filesystem-clone optimization is implemented yet.

@@ -61,13 +61,15 @@ Next, in order:
    are implemented: multi-cursor, word movement/deletion, find/replace, line and
    indentation commands, EditorConfig, encoding/newline menus and editing settings.
    See [controls and limits](editing.md#editing-commands-and-settings).
-2. Add recovery-copy actions, then validate native platform behavior and
-   injected save failures. Debounced external reloads, conflict choices, New File
-   and [Save As](m3-saving.md#external-changes-and-explicit-resolution) are
-   implemented. Finish content anchoring on the first reload of preview-only
-   documents, which currently retains the reading byte offset.
-3. Add double-click-to-source, tail mode and CLI `--wait`; validate `$EDITOR`,
-   fuzzing and typing latency. Opt-in synchronized scrolling is implemented for
+2. Validate native platform behavior and additional injected save failures.
+   [Recovery copies](m3-saving.md#recovery-copies) can be exported after a failed
+   write. Debounced external reloads, conflict choices, New File and
+   [Save As](m3-saving.md#external-changes-and-explicit-resolution) are implemented.
+   Finish content anchoring on the first reload of preview-only documents,
+   which currently retains the reading byte offset.
+3. Add tail mode and CLI `--wait`. Validate `$EDITOR`, fuzzing and typing latency.
+   Double-click-to-source works in Markdown and native TeX previews.
+   Opt-in synchronized scrolling is implemented for
    text/code, Markdown Source/Preview and TeX Source/Rendered across split panes.
 
 M4 Git review and M5 release hardening follow M3. The first

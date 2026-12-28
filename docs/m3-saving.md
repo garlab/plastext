@@ -4,7 +4,7 @@ The M3 file model is implemented in `plastext-buffer`. Its jobs can run on a
 worker while input continues against the shared document session. [Text/code
 editing](editing.md) uses its save and reload jobs, with filesystem watches and
 interactive conflict resolution. Untitled drafts choose a destination on first
-save, and Save As writes an open file to a new path. Recovery-copy actions remain.
+save, and Save As writes an open file to a new path.
 
 ## Saving existing files
 
@@ -43,7 +43,24 @@ check. Once commit starts it finishes even if cancellation arrives. This matters
 for in-place writes: cancelling halfway would leave a partial document. The
 commit runs on a worker and continues reporting progress. A crash or disk error
 during in-place commit can leave partial contents; the recovery copy and retained
-document snapshot are the recovery sources. Recovery UI is still pending.
+document snapshot are the recovery sources.
+
+## Recovery copies
+
+If a write fails and the writer returns a recovery file, every pane showing
+the document displays a warning. For a failed Save As, the backup contains the
+old bytes of the chosen destination. The document retains its previous path.
+
+- **Save Recovery Copy…** exports the exact pre-save bytes under a new name.
+  The export runs in the background and refuses to replace an existing file.
+  Cancelling leaves both the backup and the open document unchanged.
+- **Show in Finder** reveals the backup. **Copy Path** copies its location.
+- **Dismiss** hides the banner across panes. The backup remains on disk.
+
+The latest recovery copy stays available in the open document even after
+further edits or a successful save. Dismissing or closing the document leaves
+the recovery file in place. The banner does not persist across launches.
+Use **Save As** to keep your current edits in a different file.
 
 ## Metadata and platforms
 
@@ -144,8 +161,7 @@ disk version, conflict state and change warning. New files are published without
 replacing a concurrently created entry; replacing an existing file uses the usual
 version-checked save after the native Save dialog confirms it. A new file gets
 default permissions rather than the original's metadata, and EditorConfig
-settings for the new path apply once the file is reopened. Recovery-copy actions
-remain pending.
+settings for the new path apply once the file is reopened.
 
 ## Validation
 

@@ -60,6 +60,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub enum MarkdownEvent {
+    SourceActivated,
     Open {
         path: PathBuf,
         fragment: Option<String>,
@@ -539,6 +540,10 @@ impl MarkdownView {
             .as_ref()
             .and_then(|doc| doc.read(cx).notice())
             .or_else(|| self.notice.clone())
+            .or_else(|| {
+                (self.rendered && self.reading.waiting_for_refresh)
+                    .then(|| "The preview is out of date. Try again after it refreshes.".into())
+            })
     }
     pub fn set_zoom(&mut self, factor: f32, font_size: gpui::Pixels, cx: &mut Context<Self>) {
         self.text_style.font_size = font_size;
@@ -609,8 +614,11 @@ impl MarkdownView {
         }
     }
     fn toggle_source(&mut self, _: &ToggleSource, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_view(None, window, cx);
+    }
+    fn switch_view(&mut self, edit_byte: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         if self.rendered {
-            let offset = self.position(cx);
+            let offset = edit_byte.unwrap_or_else(|| self.position(cx));
             let view = self.source_view.get_or_insert_with(|| {
                 let language = plastext_syntax::detect(&self.path, b"");
                 cx.new(|cx| {
@@ -632,7 +640,11 @@ impl MarkdownView {
                 self._source_observer = Some(cx.observe(view, |_, _, cx| cx.notify()));
             }
             view.update(cx, |view, cx| {
-                view.edit_at(offset, cx);
+                if edit_byte.is_some() {
+                    view.edit_at_byte(offset, cx);
+                } else {
+                    view.edit_at(offset, cx);
+                }
             });
             view.focus_handle(cx).focus(window);
         } else {

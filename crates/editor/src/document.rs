@@ -3,6 +3,7 @@ mod external;
 #[cfg(test)]
 mod external_tests;
 mod preferences;
+mod recovery;
 pub use external::DiskChange;
 
 use gpui::{App, AppContext, Context, Entity, Global, SharedString, Task, WeakEntity};
@@ -44,6 +45,7 @@ pub struct EditingDocument {
     task: Option<Task<()>>,
     file_operation: bool,
     save_preparing: bool,
+    recovery: Option<recovery::RecoveryCopy>,
     save_directory: PathBuf,
     save_destination: Option<(PathBuf, Option<DiskVersion>)>,
     edit_after_operation: Option<u64>,
@@ -97,6 +99,7 @@ impl EditingDocument {
                 task: None,
                 file_operation: false,
                 save_preparing: false,
+                recovery: None,
                 save_directory: PathBuf::new(),
                 save_destination: None,
                 edit_after_operation: None,
@@ -149,6 +152,7 @@ impl EditingDocument {
             && !self.is_saving()
             && !self.is_preparing()
             && !self.file_operation_pending()
+            && self.recovery.is_none()
             && self.external.change.is_none()
     }
     /// Register a tab that owns an embedded source editor or a preview.
@@ -454,6 +458,9 @@ impl EditingDocument {
         }
         let overwrite = self.external.overwrite.take();
         let relocating = destination.is_some();
+        let target = destination
+            .as_ref()
+            .map_or_else(|| self.path.clone(), |(path, _)| path.clone());
         let Some(file) = &mut self.file else {
             return;
         };
@@ -496,14 +503,6 @@ impl EditingDocument {
                 if let Some(file) = &mut this.file {
                     let result = file.finish_save(&completion);
                     saved = result.is_ok();
-                    this.notice = result.err().map(|error| {
-                        let recovery = error
-                            .recovery_path
-                            .as_ref()
-                            .map(|path| format!(" Recovery copy: {}", path.display()))
-                            .unwrap_or_default();
-                        format!("Couldn't save: {}{recovery}", error.message).into()
-                    });
                     if let Some(version) = file.disk_version() {
                         let path = version.path().to_owned();
                         if path != this.path {
@@ -513,6 +512,10 @@ impl EditingDocument {
                             documents.remove(&old);
                             documents.insert(this.path.clone(), entity);
                         }
+                    }
+                    this.notice = None;
+                    if let Err(error) = result {
+                        this.report_save_failure(target, error);
                     }
                 }
                 // A failed Save As keeps this file's warnings and review state.

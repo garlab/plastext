@@ -41,7 +41,7 @@ pub use line_index::{LineIndex, Progress};
 pub use line_summary::{LineEnding, LineEndings};
 pub use save::{
     DiskVersion, SaveFailure, SaveFailureKind, SaveOptions, SavePhase, SaveProgress, SaveReceipt,
-    save_snapshot,
+    export_recovery_copy, save_snapshot,
 };
 pub use session::{
     Anchor, CursorCommand, DocumentSession, DocumentSnapshot, PaneId, PaneSnapshot, PendingCommand,

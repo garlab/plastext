@@ -142,3 +142,74 @@ fn typing_during_explicit_reload_is_never_discarded(cx: &mut TestAppContext) {
     assert_eq!(text(&doc, cx), "outside");
     cx.update(|cx| assert!(!doc.read(cx).is_dirty()));
 }
+
+#[gpui::test]
+fn failed_save_exports_the_original_without_replacing_newer_edits(cx: &mut TestAppContext) {
+    let (dir, doc) = setup(cx);
+    let path = dir.path().join("document.txt");
+    append(&doc, "my edits", cx);
+    let job = cx.update(|cx| {
+        doc.update(cx, |doc, _| {
+            doc.file
+                .as_mut()
+                .unwrap()
+                .begin_save(SaveOptions { atomic: false })
+                .unwrap()
+        })
+    });
+    let mut moved = false;
+    let completion = job.run(&AtomicBool::new(false), |p| {
+        if p.phase == plastext_buffer::SavePhase::Committing && p.completed > 0 && !moved {
+            std::fs::rename(&path, dir.path().join("moved")).unwrap();
+            std::fs::write(&path, b"outside replacement").unwrap();
+            moved = true;
+        }
+    });
+    let backup = cx.update(|cx| {
+        doc.update(cx, |doc, _| {
+            let error = doc
+                .file
+                .as_mut()
+                .unwrap()
+                .finish_save(&completion)
+                .unwrap_err();
+            doc.report_save_failure(path.clone(), error);
+            assert!(doc.notice().unwrap().contains("may have changed"));
+            assert!(doc.is_dirty());
+            doc.recovery_copy().unwrap().0.to_owned()
+        })
+    });
+    append(&doc, " after failure", cx);
+    let export = dir.path().join("recovered.txt");
+    for destination in [None, Some(path.clone()), Some(export.clone())] {
+        cx.update(|cx| doc.update(cx, |doc, cx| doc.export_recovery(&backup, cx)));
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|directory| {
+            assert_eq!(directory, dir.path());
+            destination.clone()
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let doc = doc.read(cx);
+            assert!(!doc.is_saving());
+            assert!(doc.is_dirty());
+            assert_eq!(doc.path(), path);
+            assert_eq!(doc.recovery_copy().unwrap().0, backup);
+            if destination.as_ref() == Some(&path) {
+                assert!(doc.notice().unwrap().contains("already exists"));
+            }
+        });
+    }
+    cx.update(|cx| {
+        doc.update(cx, |doc, cx| {
+            doc.dismiss_recovery(&path, cx);
+            assert!(doc.recovery_copy().is_some());
+            doc.dismiss_recovery(&backup, cx);
+            assert!(doc.recovery_copy().is_none());
+        })
+    });
+    assert_eq!(std::fs::read(&backup).unwrap(), b"original\n");
+    assert_eq!(std::fs::read(&export).unwrap(), b"original\n");
+    assert_eq!(std::fs::read(&path).unwrap(), b"outside replacement");
+    assert_eq!(text(&doc, cx), "original\nmy edits after failure");
+}

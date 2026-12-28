@@ -75,7 +75,10 @@ probes, 32 MiB of included reads and a 32 MiB expanded document. Missing,
 unsupported or out-of-bounds inputs keep a visible source fallback.
 
 Source/Rendered navigation maps unchanged root text exactly. Included content
-maps back to the root include command; it does not open a child editor. Outline
+maps back to the root include command. Double-click rendered text or math to
+open Source at its mapped position in the same pane. For included content this
+places the caret at the include command. Option-double-click selects text for
+copying. Compiled PDF Preview keeps its own controls. Outline
 and rendered-text find also cover included content.
 
 ## Current bounds and differences from PDF

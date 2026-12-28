@@ -357,15 +357,18 @@ impl Workspace {
             })
             .collect()
     }
-    pub(super) fn render_disk_banner(
+    pub(super) fn render_disk_banners(
         &self,
         document: Entity<EditingDocument>,
         theme: Theme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let change = document.read(cx).disk_change()?;
-        let confirming = document.read(cx).confirming_overwrite();
-        let reviewed = document.read(cx).reviewed_disk();
+    ) -> Vec<AnyElement> {
+        let mut banners = Vec::new();
+        let change = document.read(cx).disk_change();
+        let recovery = document.read(cx).recovery_copy();
+        if change.is_none() && recovery.is_none() {
+            return banners;
+        }
         let (background, foreground, border, hover) = if gpui::Hsla::from(theme.background).l < 0.5
         {
             (0x3e3018, 0xffe2a8, 0xd9a441, 0x594321)
@@ -378,13 +381,6 @@ impl Workspace {
             gpui::rgb(border),
             gpui::rgb(hover),
         );
-        let text = match (change, confirming) {
-            (DiskChange::Missing, _) => {
-                "File deleted or moved on disk. Your open document is kept."
-            }
-            (_, true) => "This file changed on disk. Overwrite it with your changes?",
-            _ => "Changed on disk. Your unsaved changes are kept.",
-        };
         let button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -398,13 +394,10 @@ impl Workspace {
                 .hover(move |d| d.bg(hover))
                 .child(label)
         };
-        let reload = document.clone();
-        let keep = document.clone();
-        let compare = document.clone();
-        Some(
+        let banner = |id: &'static str, text: SharedString| {
             div()
-                .id("disk-warning")
-                .debug_selector(|| "disk-warning".into())
+                .id(id)
+                .debug_selector(move || id.into())
                 .flex_none()
                 .flex()
                 .flex_wrap()
@@ -425,6 +418,68 @@ impl Workspace {
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .child(text),
                 )
+        };
+        if let Some((path, target)) = recovery {
+            let name = target
+                .file_name()
+                .unwrap_or(target.as_os_str())
+                .to_string_lossy();
+            let reveal = path.to_owned();
+            let export = path.to_owned();
+            let dismiss = path.to_owned();
+            let copy_path = path.to_str().map(str::to_owned);
+            let save = document.clone();
+            let hide = document.clone();
+            banners.push(
+                banner(
+                    "recovery-warning",
+                    format!(
+                        "A recovery copy holds the contents of {name} from before the failed save."
+                    )
+                    .into(),
+                )
+                .child(button("recovery-export", "Save Recovery Copy…").on_click(
+                    move |_, _, cx| {
+                        save.update(cx, |doc, cx| doc.export_recovery(&export, cx));
+                    },
+                ))
+                .child(
+                    button("recovery-reveal", super::file_menu::REVEAL_LABEL).on_click(
+                        move |_, _, cx| {
+                            cx.reveal_path(&reveal);
+                        },
+                    ),
+                )
+                .when_some(copy_path, |row, path| {
+                    row.child(
+                        button("recovery-path", "Copy Path").on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+                        }),
+                    )
+                })
+                .child(
+                    button("recovery-dismiss", "Dismiss").on_click(move |_, _, cx| {
+                        hide.update(cx, |doc, cx| doc.dismiss_recovery(&dismiss, cx));
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        let Some(change) = change else { return banners };
+        let confirming = document.read(cx).confirming_overwrite();
+        let reviewed = document.read(cx).reviewed_disk();
+        let text = match (change, confirming) {
+            (DiskChange::Missing, _) => {
+                "File deleted or moved on disk. Your open document is kept."
+            }
+            (_, true) => "This file changed on disk. Overwrite it with your changes?",
+            _ => "Changed on disk. Your unsaved changes are kept.",
+        };
+        let reload = document.clone();
+        let keep = document.clone();
+        let compare = document.clone();
+        banners.push(
+            banner("disk-warning", text.into())
                 .when(change == DiskChange::Changed, |row| {
                     row.child(button("disk-diff", "Show Diff").on_click(cx.listener(
                         move |this, _, window, cx| this.show_disk_diff(compare.clone(), window, cx),
@@ -449,7 +504,8 @@ impl Workspace {
                         .on_click(move |_, _, cx| keep.update(cx, |doc, cx| doc.keep_mine(cx))),
                 )
                 .into_any_element(),
-        )
+        );
+        banners
     }
 }
 

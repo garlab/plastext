@@ -1,7 +1,11 @@
 # Reading Markdown
 
 Markdown opens in Preview. Use **⇧⌘V** or **Source** to switch views at the
-corresponding document position. Each split pane has its own view and selection.
+corresponding document position. Double-click a heading, paragraph, code,
+table cell or formula to edit its source in the same pane. Text maps to the
+clicked character where the source matches. Transformed text such as an HTML
+entity or a formula maps to its source span. Links keep their navigation
+behavior. Each split pane has its own view and selection.
 
 The right-edge scrollbar appears when the document extends beyond the viewport.
 Drag its thumb or click the track to jump. Wheel and keyboard scrolling move the
@@ -16,7 +20,8 @@ render on demand, with per-fence Source/Preview and Copy controls. SGF supports
 
 - Drag across text, headings, table cells or code to select it. Drag beyond the
   top or bottom of the pane to scroll while extending the selection.
-- Double-click a word or inline formula; triple-click a paragraph or table cell.
+- Option-double-click a word or inline formula to select it. Option-triple-click
+  selects a paragraph or table cell.
   Click a display formula to select its TeX. Shift-click extends the selection.
 - **⌘A** selects the document, **⌘C** copies, and **Escape** or clicking empty
   space clears the selection. Clicking a link follows it; dragging selects text.

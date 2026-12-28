@@ -272,6 +272,23 @@ impl TextView {
         // queue synthetic input: that would temporarily dirty and pin preview tabs.
         self.sync_editing(cx);
     }
+    /// A deliberate edit gesture targets one source byte, even when the old
+    /// caret is still on screen or the default opening mode is read-only.
+    pub fn edit_at_byte(&mut self, offset: u64, cx: &mut Context<Self>) {
+        let offset = offset.min(self.source.len());
+        self.scroll_to_offset(offset, cx);
+        self.selection = Some(Selection {
+            anchor: offset,
+            head: offset,
+        });
+        if let Some(editing) = &mut self.editing {
+            editing.edit_by_default = editing.document.read(cx).preferences.open_mode
+                != plastext_settings::editing::OpenMode::Read;
+            editing.reveal_caret = true;
+        }
+        self.begin_edit(cx);
+    }
+
     /// Enter a source view at the preview's reading position. A reused editor
     /// may still have a caret elsewhere in the document; move it with the view.
     pub fn edit_at(&mut self, offset: u64, cx: &mut Context<Self>) {

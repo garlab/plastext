@@ -53,6 +53,8 @@ mod opening;
 mod save_as_tests;
 mod scroll_sync;
 pub mod session;
+#[cfg(test)]
+mod source_click_tests;
 pub(crate) mod welcome;
 pub use editing::request_quit;
 use opening::{Destination, OpenKind, Openings, Placement};
@@ -919,8 +921,9 @@ impl Workspace {
                             tab.preview = false;
                         }
                         if tab.view.editing_document(cx).as_ref() == Some(&document)
-                            && document.read(cx).disk_change()
+                            && (document.read(cx).disk_change()
                                 == Some(plastext_editor::DiskChange::Missing)
+                                || document.read(cx).recovery_copy().is_some())
                         {
                             tab.preview = false;
                         }
@@ -935,16 +938,34 @@ impl Workspace {
             _ => None,
         };
         let links = reading_view.map(|markdown| {
-            cx.subscribe_in(&markdown, window, |this, _, event, window, cx| {
-                let MarkdownEvent::Open { path, fragment } = event;
-                this.record_jump(cx);
-                this.open(
-                    path.clone(),
-                    fragment.clone().map(Target::Anchor),
-                    window,
-                    cx,
-                );
-            })
+            // The tab can move between panes while the subscription is alive.
+            let id = view.to_any().entity_id();
+            cx.subscribe_in(
+                &markdown,
+                window,
+                move |this, _, event, window, cx| match event {
+                    MarkdownEvent::Open { path, fragment } => {
+                        this.record_jump(cx);
+                        this.open(
+                            path.clone(),
+                            fragment.clone().map(Target::Anchor),
+                            window,
+                            cx,
+                        );
+                    }
+                    MarkdownEvent::SourceActivated => {
+                        if let Some((&pane_id, pane)) = this.panes.iter_mut().find(|(_, pane)| {
+                            pane.active_tab()
+                                .is_some_and(|t| t.view.to_any().entity_id() == id)
+                        }) {
+                            pane.opening.select();
+                            pane.tabs[pane.active.unwrap()].preview = false;
+                            this.focus_pane(pane_id, cx);
+                            cx.notify();
+                        }
+                    }
+                },
+            )
         });
         let pane_id = destination.pane;
         let pane = self.panes.get_mut(&pane_id).unwrap();
@@ -1892,7 +1913,8 @@ impl Workspace {
             .children(
                 pane.active_tab()
                     .and_then(|tab| tab.view.editing_document(cx))
-                    .and_then(|document| self.render_disk_banner(document, theme, cx)),
+                    .into_iter()
+                    .flat_map(|document| self.render_disk_banners(document, theme, cx)),
             )
             .child(content)
     }

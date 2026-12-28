@@ -98,8 +98,11 @@ it immediately; a visible preview in another pane updates after a 250 ms pause
 in typing. Hidden previews do not reparse during typing. Each refresh builds the
 compact block index on a worker and only retains parsed pages within the existing
 cache budget. New edits cancel obsolete refreshes; late results cannot replace
-newer content. `Cmd-S` also works while Preview is focused. Double-clicking rendered
-blocks to edit remains to do.
+newer content. `Cmd-S` also works while Preview is focused. Double-click rendered
+text in Markdown or TeX to focus Source at the matching byte. The tab stays
+open. The gesture explicitly enters editing even with read mode as the default.
+Read-only files stay protected. If a split preview is stale, wait for it to
+refresh before clicking again.
 
 Entering edit mode preserves syntax highlighting. Edits refresh it on a worker
 after a 40 ms pause, reusing unchanged syntax-tree nodes; newer edits cancel older
@@ -209,7 +212,8 @@ Remaining M3 work:
   and switches its tabs to it, keeping undo history; the original file is left
   unchanged. Like Save, it is not offered in read mode or for read-only files.
   Deleted files are not recreated automatically; Save As can recreate them at
-  their old path or elsewhere. Recovery-copy actions remain to integrate.
+  their old path or elsewhere. [Recovery copies](m3-saving.md#recovery-copies)
+  can be exported without changing the active document.
 - Cut/copy are limited to 64 MiB. A cut whose selection is uncached first loads
   it and asks for Cut again; it never deletes before copying.
 

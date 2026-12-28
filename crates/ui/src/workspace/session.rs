@@ -271,24 +271,35 @@ impl Workspace {
             })
             .collect();
         cx.set_global(Closing);
-        let save = cx
-            .background_executor()
-            .spawn(async move { settings::session::Sessions::save(&path, sessions) });
+        let save = cx.background_executor().spawn(async move {
+            let result = settings::session::Sessions::save(&path, sessions);
+            (path, result)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let result = save.await;
+            let (path, result) = save.await;
             let mut accepted = true;
             if let Err(error) = result {
                 let answer = cx.update(|window, cx| {
                     window.prompt(
                         gpui::PromptLevel::Warning,
                         "Couldn't save the folder session",
-                        Some(&format!("{error}\nThe previous saved layout is unchanged.")),
-                        &["Close Without Saving Layout", "Cancel"],
+                        Some(&format!(
+                            "{error}\n\nSaved layouts are unchanged.\n{}",
+                            path.display()
+                        )),
+                        &[
+                            "Cancel",
+                            if all {
+                                "Quit Without Saving Layouts"
+                            } else {
+                                "Close Without Saving Layout"
+                            },
+                        ],
                         cx,
                     )
                 });
                 accepted = match answer {
-                    Ok(answer) => answer.await == Ok(0),
+                    Ok(answer) => answer.await == Ok(1),
                     Err(_) => false,
                 };
             }
@@ -313,7 +324,10 @@ impl Workspace {
                         && (!doc.is_dirty() || version.as_ref().is_some_and(|v| doc.is_current(v)))
                 });
                 let known = this.close_documents(&target, cx).iter().all(|doc| {
-                    !doc.read(cx).is_dirty() || documents.iter().any(|(old, _)| old == doc)
+                    let state = doc.read(cx);
+                    !state.is_saving()
+                        && !state.file_operation_pending()
+                        && (!state.is_dirty() || documents.iter().any(|(old, _)| old == doc))
                 });
                 if !same_windows || !unchanged || !known {
                     this.show_notice(

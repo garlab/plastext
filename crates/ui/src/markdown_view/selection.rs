@@ -24,6 +24,7 @@ pub(super) fn init(cx: &mut App) {
 pub(super) struct State {
     pub selected: Selection,
     pub suppress_link: bool,
+    pub waiting_for_refresh: bool,
     drag: Option<(Range<Position>, Unit, Point<Pixels>)>,
     pub hits: Rc<RefCell<Vec<Hit>>>,
     copy_cancel: Arc<AtomicBool>,
@@ -140,6 +141,21 @@ pub(super) struct Hit {
     bounds: Bounds<Pixels>,
 }
 impl Hit {
+    /// Use the same hit test as selection. Visual replacements such as
+    /// equations have a single edit target at the start of the source span.
+    fn edit_byte(&self, pointer: Point<Pixels>) -> usize {
+        let Some(layout) = &self.layout else {
+            return self.offset;
+        };
+        let at = index_at(layout, pointer, self.alignment.get());
+        let local = self
+            .replacements
+            .iter()
+            .find(|r| r.display.contains(&at))
+            .map_or_else(|| source_offset(at, &self.replacements), |r| r.source.start);
+        self.offset + self.text.floor_char_boundary(local.min(self.text.len()))
+    }
+
     fn target(&self, pointer: Point<Pixels>, unit: Unit) -> Range<Position> {
         let range = if let Some(layout) = &self.layout {
             let at = index_at(layout, pointer, self.alignment.get());
@@ -169,6 +185,61 @@ impl Hit {
 }
 
 impl MarkdownView {
+    fn edit_hit(
+        &mut self,
+        hit: &Hit,
+        pointer: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(document) = &self.editing_document else {
+            return false;
+        };
+        let Some(entry) = self.document.blocks.get(hit.block) else {
+            return false;
+        };
+        let Some(block) = self.pages.get(entry.page as usize, entry.local as usize) else {
+            return false;
+        };
+        let byte = hit.edit_byte(pointer);
+        if matches!(
+            block.kind,
+            BlockKind::Details { .. } | BlockKind::FrontMatter { .. }
+        ) || block
+            .spans
+            .iter()
+            .any(|s| s.range.contains(&byte) && s.style.link.is_some())
+        {
+            return false;
+        }
+        // A split editor can be ahead of the visible, debounced preview.
+        // Never use a coordinate from an obsolete snapshot for editing.
+        if document.read(cx).version().map(|v| v.generation()) != self.preview_generation {
+            self.reading.waiting_for_refresh = true;
+            cx.notify();
+            return true;
+        }
+        let source = if byte == hit.offset + hit.text.len() && byte > hit.offset {
+            // At the right edge of a table cell or paragraph the caret is
+            // just past the final glyph, outside the span's half-open range.
+            block
+                .spans
+                .iter()
+                .find(|s| s.range.end == byte)
+                .map_or_else(|| block.source_at(byte), |s| s.source.end)
+        } else {
+            block.source_at(byte)
+        };
+        let offset = self.document.source_offset(source);
+        self.reading.suppress_link = true;
+        self.scroll_sync = None;
+        self.pending_anchor = None;
+        self.pending_offset = None;
+        self.switch_view(Some(offset as u64), window, cx);
+        cx.emit(MarkdownEvent::SourceActivated);
+        true
+    }
+
     fn selection_changed(&mut self, cx: &mut Context<Self>) {
         self.reading.copy_cancel.store(true, Ordering::Relaxed);
         self.reading.copying = None;
@@ -302,6 +373,13 @@ impl MarkdownView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.focus.focus(window);
+                    if event.click_count == 2
+                        && !event.modifiers.modified()
+                        && this.edit_hit(&hit, event.position, window, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
                     let unit = match event.click_count {
                         1 => Unit::Character,
                         2 => Unit::Word,
@@ -481,6 +559,26 @@ impl MarkdownView {
         } else {
             0.
         }
+    }
+}
+
+#[cfg(test)]
+impl MarkdownView {
+    pub(crate) fn point_in_text(&self, needle: &str) -> Point<Pixels> {
+        let hits = self.reading.hits.borrow();
+        let hit = hits
+            .iter()
+            .find(|h| h.text.contains(needle))
+            .unwrap_or_else(|| {
+                panic!(
+                    "Missing {needle:?} in {:?}",
+                    hits.iter().map(|h| &h.text).collect::<Vec<_>>()
+                )
+            });
+        let byte = hit.text.find(needle).unwrap();
+        let layout = hit.layout.as_ref().unwrap();
+        let index = display_offset(byte, false, &hit.replacements);
+        layout.position_for_index(index).unwrap() + gpui::point(px(0.5), layout.line_height() / 2.)
     }
 }
 

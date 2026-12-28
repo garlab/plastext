@@ -132,41 +132,83 @@ impl Session {
                 }
             }
         }
-        let mut seen = vec![false; self.panes.len().min(MAX_PANES)];
-        if self.panes.is_empty()
-            || self.panes.len() > MAX_PANES
-            || self.active_pane >= self.panes.len()
-            || !self.sidebar_width.is_finite()
-            || !(0. ..=10000.).contains(&self.sidebar_width)
-            || self.expanded_dirs.len() > MAX_EXPANDED_DIRS
-            || self.expanded_dirs.iter().any(|path| !valid_directory(path))
+        if self.panes.is_empty() || self.panes.len() > MAX_PANES {
+            return Err(invalid(format!(
+                "The layout has {} panes. A folder can have 1 to {MAX_PANES} panes.",
+                self.panes.len()
+            )));
+        }
+        if self.active_pane >= self.panes.len() {
+            return Err(invalid("The selected pane is missing from the layout."));
+        }
+        if !(0. ..=10000.).contains(&self.sidebar_width) || !(50..=200).contains(&self.zoom) {
+            return Err(invalid(
+                "The sidebar width or zoom is outside the supported range.",
+            ));
+        }
+        if self.expanded_dirs.len() > MAX_EXPANDED_DIRS
             || self
                 .expanded_dirs
                 .iter()
                 .map(|p| p.as_os_str().len())
                 .sum::<usize>()
                 > MAX_EXPANDED_BYTES
-            || !(50..=200).contains(&self.zoom)
-            || !layout(&self.layout, 0, &mut seen)
-            || seen.contains(&false)
-            || self.panes.iter().map(|p| p.tabs.len()).sum::<usize>() > MAX_TABS
         {
-            return Err(invalid());
+            return Err(invalid(
+                "The list of expanded folders exceeds the sidebar storage limit.",
+            ));
         }
-        for pane in &self.panes {
+        if self.expanded_dirs.iter().any(|path| !valid_directory(path)) {
+            return Err(invalid("An expanded folder has an invalid relative path."));
+        }
+        let mut seen = vec![false; self.panes.len()];
+        if !layout(&self.layout, 0, &mut seen) || seen.contains(&false) {
+            return Err(invalid(
+                "The split layout has invalid pane references, nesting or proportions.",
+            ));
+        }
+        let count = self.panes.iter().map(|p| p.tabs.len()).sum::<usize>();
+        if count > MAX_TABS {
+            return Err(invalid(format!(
+                "There are {count} tabs. Close some tabs to stay within the {MAX_TABS} tab limit."
+            )));
+        }
+        for (index, pane) in self.panes.iter().enumerate() {
+            let number = index + 1;
             if pane.active.is_some_and(|i| i >= pane.tabs.len())
                 || (!pane.tabs.is_empty() && pane.active.is_none())
-                || pane.tabs.iter().filter(|t| t.preview).count() > 1
             {
-                return Err(invalid());
+                return Err(invalid(format!(
+                    "Pane {number} has an invalid tab selection."
+                )));
             }
+            if pane.tabs.iter().filter(|t| t.preview).count() > 1 {
+                return Err(invalid(format!(
+                    "Pane {number} has multiple temporary previews. Double-click the italic tabs to keep them open."
+                )));
+            }
+            let mut paths = std::collections::HashSet::new();
             for (i, tab) in pane.tabs.iter().enumerate() {
                 if !tab.path.is_absolute()
                     || tab.path.as_os_str().len() > 8192
-                    || pane.tabs[..i].iter().any(|t| t.path == tab.path)
-                    || !tab.view.valid()
+                    || tab.path.to_str().is_none()
                 {
-                    return Err(invalid());
+                    return Err(invalid(format!(
+                        "Tab {} in pane {number} has an invalid or overly long path.",
+                        i + 1
+                    )));
+                }
+                if !paths.insert(&tab.path) {
+                    return Err(invalid(format!(
+                        "Pane {number} contains duplicate tabs for {}.",
+                        tab.path.display()
+                    )));
+                }
+                if !tab.view.valid() {
+                    return Err(invalid(format!(
+                        "The reading position for {} in pane {number} is invalid.",
+                        tab.path.display()
+                    )));
                 }
             }
         }
@@ -185,11 +227,17 @@ impl ViewState {
                 .is_none_or(|p| p.page > 0 && p.pan.iter().all(|n| n.is_finite() && n.abs() <= 1e9))
     }
 }
-fn invalid() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "Invalid or oversized folder session",
-    )
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+fn validate_folder(root: &Path, session: &Session) -> io::Result<()> {
+    if !root.is_absolute() || root.to_str().is_none() {
+        return Err(invalid("The project folder needs an absolute UTF-8 path."));
+    }
+    session
+        .validate()
+        .map_err(|error| invalid(format!("{} — {error}", root.display())))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -222,17 +270,23 @@ fn read(path: &Path) -> io::Result<Store> {
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_BYTES {
-        return Err(invalid());
+        return Err(invalid("The saved layouts file exceeds the 4 MiB limit."));
     }
-    let store: Store = serde_json::from_slice(&bytes)?;
-    if store.version != VERSION || store.folders.len() > MAX_FOLDERS {
-        return Err(invalid());
+    let store: Store = serde_json::from_slice(&bytes)
+        .map_err(|e| invalid(format!("The saved layouts file is malformed. {e}")))?;
+    if store.version != VERSION {
+        return Err(invalid(format!(
+            "Saved layout version {} is unsupported. This build reads version {VERSION}.",
+            store.version
+        )));
+    }
+    if store.folders.len() > MAX_FOLDERS {
+        return Err(invalid(format!(
+            "The saved layouts file has more than {MAX_FOLDERS} folders."
+        )));
     }
     for folder in &store.folders {
-        if !folder.root.is_absolute() {
-            return Err(invalid());
-        }
-        folder.session.validate()?;
+        validate_folder(&folder.root, &folder.session)?;
     }
     Ok(store)
 }
@@ -260,11 +314,8 @@ impl Sessions {
         let mut store = read(path)?;
         let mut changed = false;
         for (root, session) in sessions {
-            session.validate()?;
             let root = root_key(&root);
-            if !root.is_absolute() {
-                return Err(invalid());
-            }
+            validate_folder(&root, &session)?;
             if store
                 .folders
                 .iter()
@@ -286,11 +337,15 @@ impl Sessions {
                 break bytes;
             }
             if store.folders.len() <= 1 {
-                return Err(invalid());
+                return Err(invalid(
+                    "This folder layout exceeds the 4 MiB limit. Close some tabs or collapse folders and try again.",
+                ));
             }
             store.folders.pop();
         };
-        let parent = path.parent().ok_or_else(invalid)?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| invalid("The saved layouts file has no parent folder."))?;
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         file.write_all(&bytes)?;
@@ -382,6 +437,38 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn invalid_session_identifies_folder_and_problem_without_replacing_saved_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("papers");
+        let file = dir.path().join("sessions.json");
+        let mut state = session(&root);
+        Sessions::save(&file, vec![(root.clone(), state.clone())]).unwrap();
+        let original = fs::read(&file).unwrap();
+        let pane = &mut state.panes[0];
+        pane.tabs[0].preview = true;
+        let mut tab = pane.tabs[0].clone();
+        tab.path = root.join("paper.tex");
+        pane.tabs.push(tab);
+        let error = Sessions::save(&file, vec![(root, state.clone())]).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("papers")
+                && message.contains("Pane 1")
+                && message.contains("multiple temporary previews")
+        );
+        assert_eq!(fs::read(&file).unwrap(), original);
+        state.panes[0].tabs[0].preview = false;
+        state.panes[0].tabs[1].path = state.panes[0].tabs[0].path.clone();
+        assert!(
+            state
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate tabs")
+        );
+    }
+
     #[test]
     fn validates_layout_indices_weights_and_untrusted_state() {
         let dir = tempfile::tempdir().unwrap();

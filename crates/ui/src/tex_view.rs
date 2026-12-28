@@ -111,6 +111,10 @@ impl TexView {
         cx: &mut Context<Self>,
     ) -> Self {
         let source_observer = cx.observe(&source, |this, source, cx| {
+            // A double-click can enter Source inside the embedded reading view.
+            if this.mode == Mode::Rendered && !source.read(cx).is_rendered() {
+                this.mode = Mode::Source;
+            }
             // The rendered view follows its document's path; build from there.
             let path = source.read(cx).path();
             if this.path != path {

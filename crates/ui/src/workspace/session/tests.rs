@@ -455,3 +455,85 @@ fn folder_session_close_rechecks_work_started_during_the_metadata_write(cx: &mut
     settle(cx);
     assert!(w.read_with(cx, |_, _| ()).is_err());
 }
+
+#[gpui::test]
+fn folder_session_failed_close_and_quit_require_explicit_consent(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sessions.json");
+    let original = br#"{"version":999,"folders":[]}"#;
+    std::fs::write(&file, original).unwrap();
+    cx.update(|cx| cx.set_global(SessionStorage(Some(file.clone()))));
+    let window = open(cx, dir.path(), None);
+    settle(cx);
+    for all in [false, true, false] {
+        window
+            .update(cx, |ws, w, cx| {
+                let target = if all {
+                    super::super::editing::CloseTarget::Quit
+                } else {
+                    super::super::editing::CloseTarget::Window
+                };
+                ws.confirm_close(target.clone(), w, cx);
+                ws.confirm_close(target, w, cx);
+            })
+            .unwrap();
+        settle(cx);
+        assert!(cx.has_pending_prompt());
+        cx.update(|cx| assert!(closing(cx)));
+        cx.simulate_prompt_answer("Cancel");
+        settle(cx);
+        cx.update(|cx| assert!(!closing(cx)));
+        assert!(!cx.has_pending_prompt());
+        assert!(window.read_with(cx, |_, _| ()).is_ok());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+    window
+        .update(cx, |ws, w, cx| ws.should_close_window(w, cx))
+        .unwrap();
+    settle(cx);
+    cx.simulate_prompt_answer("Close Without Saving Layout");
+    settle(cx);
+    assert!(window.read_with(cx, |_, _| ()).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+}
+
+#[gpui::test]
+fn folder_session_failed_close_rechecks_edits_after_discard(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sessions.json");
+    std::fs::write(&file, "broken").unwrap();
+    cx.update(|cx| cx.set_global(SessionStorage(Some(file.clone()))));
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "Original\n").unwrap();
+    let window = open(cx, dir.path(), None);
+    window
+        .update(cx, |ws, w, cx| ws.open_file(path.clone(), None, w, cx))
+        .unwrap();
+    settle(cx);
+    cx.simulate_keystrokes(window.into(), "x");
+    window
+        .update(cx, |ws, w, cx| ws.should_close_window(w, cx))
+        .unwrap();
+    cx.simulate_prompt_answer("Discard");
+    settle(cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_keystrokes(window.into(), "y");
+    cx.simulate_prompt_answer("Close Without Saving Layout");
+    settle(cx);
+    window
+        .read_with(cx, |ws, cx| {
+            assert!(ws.panes[&0].active_tab().unwrap().view.is_dirty(cx));
+            assert!(
+                ws.notice
+                    .as_ref()
+                    .is_some_and(|n| n.contains("changed while closing"))
+            );
+            assert!(!closing(cx));
+        })
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "broken");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "Original\n");
+    window.update(cx, |_, w, _| w.remove_window()).unwrap();
+}

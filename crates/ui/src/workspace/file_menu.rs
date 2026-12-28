@@ -27,7 +27,7 @@ enum Command {
     CreateFolder,
     PasteInto,
 }
-const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+pub(super) const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
 } else if cfg!(target_os = "windows") {
     "Show in File Explorer"

@@ -73,6 +73,15 @@ build alongside the installed app.
 | `⌘R` in PDF preview | Reload the file from disk |
 | `⌘+` / `⌘-` / `⌘0` | Zoom documents in / out / reset (50–200%); `⌘=` also zooms in |
 
+**Edit from a preview.** Double-click rendered Markdown or TeX text to switch
+that pane to Source and put the caret where you clicked. Option-double-click
+selects a word or formula for copying. In an included TeX passage, the caret
+lands on the include command in the root document.
+
+**Save recovery.** If a failed write leaves a backup, choose **Save Recovery
+Copy…** to export the pre-save bytes under a new name. Your current edits stay
+open. See [recovery copies](docs/m3-saving.md#recovery-copies).
+
 **Files and tabs.** Single-click a file in the navigation pane to open a
 temporary preview tab, shown with an italic title; clicking another file reuses
 it. Double-click the file or its tab to keep it open; each split pane has its own
